@@ -1,5 +1,8 @@
 {
   "schemaVersion": 1,
+  "inference": {
+    "backend": "colab"
+  },
   "seeThrough": {
     "repository": "https://github.com/shitagaki-lab/see-through.git",
     "revision": "7f139bb25c46a0c8ac720d95ddab185fcda5451c",

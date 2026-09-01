@@ -4,6 +4,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { afterEach, test } from 'node:test';
 import { PROJECT_ROOT, STATE_ROOT } from '../src/utils.mjs';
+import { pythonCommand } from './helpers.mjs';
 
 const roots = [];
 
@@ -21,7 +22,7 @@ afterEach(() => {
 test('rejects ZIP path traversal before extraction', () => {
   const root = tempRoot('zip');
   const archive = path.join(root, 'malicious.zip');
-  const make = spawnSync('python3', ['-c', [
+  const make = spawnSync(pythonCommand(), ['-c', [
     'import zipfile,sys',
     "z=zipfile.ZipFile(sys.argv[1],'w')",
     "z.writestr('../escape.txt','no')",
@@ -29,7 +30,7 @@ test('rejects ZIP path traversal before extraction', () => {
   ].join(';'), archive], { encoding: 'utf8' });
   assert.equal(make.status, 0, make.stderr);
   const destination = path.join(root, 'destination');
-  const result = spawnSync('python3', [
+  const result = spawnSync(pythonCommand(), [
     path.join(PROJECT_ROOT, 'scripts', 'import_colab_bundle.py'),
     '--archive', archive,
     '--destination', destination,

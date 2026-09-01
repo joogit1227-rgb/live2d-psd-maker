@@ -11,7 +11,7 @@ import {
   writeJson,
   readJson,
 } from './utils.mjs';
-import { generateColabCells } from './colab.mjs';
+import { prepareInference, resolveInferenceBackend } from './inference.mjs';
 
 const allowedExtensions = new Set(['.png', '.jpg', '.jpeg', '.webp']);
 
@@ -50,6 +50,7 @@ export function prepareJob(inputValue, requestedName) {
   const copiedInput = path.join(root, 'input', `source${extension}`);
   fs.copyFileSync(input, copiedInput);
   const inputSha256 = sha256File(copiedInput);
+  const inferenceBackend = resolveInferenceBackend();
   const manifest = {
     schemaVersion: 1,
     jobId,
@@ -62,13 +63,19 @@ export function prepareJob(inputValue, requestedName) {
       sha256: inputSha256,
     },
     inference: defaults.seeThrough,
+    inferenceBackend,
     colab: {
       requiredGpuPattern: defaults.colab.requiredGpuPattern,
     },
     result: null,
   };
   writeJson(path.join(root, 'job.json'), manifest);
-  generateColabCells(root, manifest, copiedInput);
+  prepareInference({
+    root,
+    manifest,
+    copiedInput,
+    backend: inferenceBackend,
+  });
   return manifest;
 }
 

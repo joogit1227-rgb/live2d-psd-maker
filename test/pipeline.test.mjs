@@ -7,6 +7,7 @@ import { buildPsd } from '../src/psd.mjs';
 import { prepareJob } from '../src/job.mjs';
 import { runQa } from '../src/qa.mjs';
 import { PROJECT_ROOT, STATE_ROOT } from '../src/utils.mjs';
+import { pythonCommand } from './helpers.mjs';
 
 const roots = [];
 
@@ -19,7 +20,7 @@ function tempRoot(name) {
 
 function fixture(root, ...args) {
   const layerDir = path.join(root, 'layers');
-  const result = spawnSync('python3', [
+  const result = spawnSync(pythonCommand(), [
     path.join(PROJECT_ROOT, 'test', 'generate_fixture.py'),
     '--output', layerDir,
     ...args,
@@ -90,7 +91,7 @@ test('runs prepare, verified import, and finalize through the public CLI', () =>
   const jobDir = path.join(STATE_ROOT, 'jobs', jobId);
   roots.push(jobDir);
   const archive = path.join(fixtureRoot, `${jobId}.zip`);
-  const packed = spawnSync('python3', [
+  const packed = spawnSync(pythonCommand(), [
     path.join(PROJECT_ROOT, 'test', 'make_result_bundle.py'),
     '--layers', layerDir,
     '--archive', archive,

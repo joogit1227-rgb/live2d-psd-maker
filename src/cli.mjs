@@ -5,6 +5,7 @@ import { buildPsd } from './psd.mjs';
 import { colabBridgePaths, colabConnectionInfo } from './colab.mjs';
 import { listJobs, loadJob, prepareJob, updateJob } from './job.mjs';
 import { runQa } from './qa.mjs';
+import { INFERENCE_BACKENDS, resolveInferenceBackend } from './inference.mjs';
 import {
   PROJECT_ROOT,
   jobRoot,
@@ -24,6 +25,7 @@ Usage:
   still2rig-psd prepare IMAGE [--name JOB]
   still2rig-psd colab-url [--json]
   still2rig-psd cell JOB CELL_FILE
+  still2rig-psd run JOB [--backend colab|local]
   still2rig-psd import JOB RESULT.zip
   still2rig-psd finalize JOB [--expressions DIR] [--layer-overrides DIR] [--preview-placeholders]
   still2rig-psd repair JOB [--expressions DIR] [--layer-overrides DIR] [--preview-placeholders]
@@ -76,6 +78,10 @@ function colabBridgeCheck() {
   };
 }
 
+const PYTHON_COMMAND = process.platform === 'win32' ? 'python' : 'python3';
+
+const OPTIONAL_DOCTOR_CHECKS = new Set(['colabMcpGo', 'colabBridge']);
+
 function doctor() {
   const [nodeMajor, nodeMinor] = process.versions.node.split('.').map(Number);
   const checks = {
@@ -83,25 +89,38 @@ function doctor() {
       ok: nodeMajor > 20 || (nodeMajor === 20 && nodeMinor >= 19),
       version: process.version,
     },
-    python: commandResult('python3', ['--version']),
-    pillow: commandResult('python3', ['-c', 'import PIL; print(PIL.__version__)']),
+    python: commandResult(PYTHON_COMMAND, ['--version']),
+    pillow: commandResult(PYTHON_COMMAND, ['-c', 'import PIL; print(PIL.__version__)']),
     colabMcpGo: commandResult('colab-mcp-go', ['--version']),
     colabBridge: colabBridgeCheck(),
     projectConfig: { ok: fs.existsSync(path.join(PROJECT_ROOT, '.codex', 'config.toml')), version: null },
   };
+  const optionalFailures = Object.entries(checks)
+    .filter(([name, check]) => OPTIONAL_DOCTOR_CHECKS.has(name) && !check.ok)
+    .map(([name]) => name);
+  const requiredPass = Object.entries(checks)
+    .filter(([name]) => !OPTIONAL_DOCTOR_CHECKS.has(name))
+    .every(([, check]) => check.ok);
+  const fixes = [
+    `Install local Python dependency: ${PYTHON_COMMAND} -m pip install -r requirements-local.txt`,
+  ];
+  if (optionalFailures.length) {
+    fixes.push(
+      'Colab MCP Go is optional for the local execution path. Only the Colab backend needs it: go install github.com/shinshin86/colab-mcp-go/cmd/colab-mcp-go@v0.0.0-20260824110853-5c9e997958bf',
+    );
+  }
+  fixes.push('Trust this project and restart Codex so .codex/config.toml is loaded.');
   return {
-    ok: Object.values(checks).every((check) => check.ok),
+    ok: requiredPass,
     checks,
-    fixes: [
-      'Install local Python dependency: python3 -m pip install -r requirements-local.txt',
-      'Install Colab MCP Go: go install github.com/shinshin86/colab-mcp-go/cmd/colab-mcp-go@v0.0.0-20260824110853-5c9e997958bf',
-      'Trust this project and restart Codex so .codex/config.toml is loaded.',
-    ],
+    optionalChecks: [...OPTIONAL_DOCTOR_CHECKS],
+    optionalFailures,
+    fixes,
   };
 }
 
 function runPython(script, args) {
-  const result = spawnSync('python3', [path.join(PROJECT_ROOT, 'scripts', script), ...args], {
+  const result = spawnSync(PYTHON_COMMAND, [path.join(PROJECT_ROOT, 'scripts', script), ...args], {
     cwd: PROJECT_ROOT,
     encoding: 'utf8',
     maxBuffer: 20 * 1024 * 1024,
@@ -132,6 +151,26 @@ function importBundle(jobId, archiveValue) {
     },
   }));
   return result;
+}
+
+function runInference(jobId, options) {
+  const { manifest } = loadJob(jobId);
+  const backend = resolveInferenceBackend(options.backend ?? manifest.inferenceBackend);
+  if (backend === 'local') {
+    return {
+      jobId,
+      backend,
+      stage: 'not-implemented',
+      message: 'ローカル分離（Local See-through）はフェーズ1で実装されます。',
+    };
+  }
+  return {
+    jobId,
+    backend,
+    stage: 'colab',
+    message: 'Colab経路を使用します。`colab-url`で接続URLを取得し、生成済みセルを順に実行してください。',
+    cells: ['01-upload.py', '02-setup.py', '03-run.py', '04-download.py'],
+  };
 }
 
 function assembleArtifacts({ jobId, root, options, outputPsd, layerDir, reportsRoot }) {
@@ -278,6 +317,7 @@ function selfTest() {
     faceBeforeEyes: index('face') < index('eyewhite'),
     expressionsBeforeFrontHair: index('eye_close') < index('front hair'),
     pinnedRevision: /^[0-9a-f]{40}$/.test(loadDefaults().seeThrough.revision),
+    inferenceBackendConfigured: INFERENCE_BACKENDS.includes(resolveInferenceBackend()),
     privateStateIgnored: fs.readFileSync(path.join(PROJECT_ROOT, '.gitignore'), 'utf8').split(/\r?\n/).includes('.still2rig-psd/'),
   };
   return { ok: Object.values(checks).every(Boolean), checks };
@@ -309,6 +349,9 @@ export async function main(argv = process.argv.slice(2)) {
     const file = path.join(jobRoot(jobId), 'colab', cellName);
     if (!fs.existsSync(file)) throw new Error(`Unknown cell: ${cellName}`);
     process.stdout.write(fs.readFileSync(file, 'utf8'));
+  } else if (command === 'run') {
+    if (!positional[0]) throw new Error('Usage: still2rig-psd run JOB [--backend colab|local]');
+    print(runInference(positional[0], options), options.json);
   } else if (command === 'import') {
     print(importBundle(positional[0], positional[1]), true);
   } else if (command === 'finalize') {
