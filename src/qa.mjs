@@ -3,6 +3,8 @@ import path from 'node:path';
 import { inspectPsd, readPngRgba } from './psd.mjs';
 import { loadDefaults, loadLayerMap, readJson, relativeProjectPath, writeJson } from './utils.mjs';
 
+// PSD の品質ゲート。契約に基づく構造チェック（必須レイヤー・前後関係・可視性）と、
+// 表情レイヤーの位置・画風検査を行い、qa-report.json を出力する。
 function centroid(image, predicate = () => true, threshold = 16) {
   let sx = 0;
   let sy = 0;
@@ -62,6 +64,8 @@ function artworkStats(image, alphaThreshold) {
 }
 
 function mouthArtworkQuality(layerDir, canvasWidth, canvasHeight, quality) {
+  // 口レイヤーが「線画のみ」か（肌色の矩形パッチや高輝度な塗りを含まないか）を
+  // 検査する。口以外を口レイヤーに混ぜると、変形時に口周辺の肌まで動いてしまう。
   const mouthOpenFile = findLayerFile(layerDir, ['mouth_open.png']);
   const mouthCloseFile = findLayerFile(layerDir, ['mouth_close.png', 'mouth.png']);
   const open = mouthOpenFile ? artworkStats(readPngRgba(mouthOpenFile), quality.alphaThreshold) : null;
@@ -100,6 +104,9 @@ function mouthArtworkQuality(layerDir, canvasWidth, canvasHeight, quality) {
 }
 
 function expressionRegistration(layerDir, canvasWidth, tolerance) {
+  // 表情レイヤー（口開き・閉じ目）が元の口・目と同じ位置に登録されているかを
+  // 重心のズレで検査する。See-through 由来の表情は位置ずれしやすいため、
+  // 許容差（tolerance）以内に収まることを確認する。
   const mouthOpenFile = findLayerFile(layerDir, ['mouth_open.png']);
   const mouthCloseFile = findLayerFile(layerDir, ['mouth_close.png', 'mouth.png']);
   const iridesFile = findLayerFile(layerDir, ['irides.png']);
@@ -183,6 +190,9 @@ export function runQa({ psdFile, layerDir, buildReportFile, reportFile, contract
     expressionRegistration: registration ? Object.values(registration.checks).every(Boolean) : true,
     expressionArtwork: mouthArtwork ? Object.values(mouthArtwork.checks).every(Boolean) : true,
   };
+  // 構造ブロッカー（必須・順序・可視性）に加え、表情レイヤーの登録状態も
+  // productionReady の条件に含める。ここでの productionReady は PSD 構造と
+  // 表情登録の自動判定であり、変形品質・モーションは対象外（limitations 参照）。
   const blockingChecks = Object.fromEntries(Object.entries(checks).filter(([name]) => !['productionExpressions', 'expressionRegistration', 'expressionArtwork'].includes(name)));
   const structuralPass = Object.values(blockingChecks).every(Boolean);
   const productionReady = structuralPass && checks.productionExpressions && checks.expressionRegistration && checks.expressionArtwork;

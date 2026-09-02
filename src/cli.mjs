@@ -78,6 +78,8 @@ function doctor() {
 }
 
 function runPython(script, args, pythonOverride) {
+  // scripts/*.py をプロジェクトルート基準で実行する。
+  // PSD 読み込み（psd-tools）が必要な処理は project venv の python を渡す。
   const command = pythonOverride || PYTHON_COMMAND;
   const result = spawnSync(command, [path.join(PROJECT_ROOT, 'scripts', script), ...args], {
     cwd: PROJECT_ROOT,
@@ -105,6 +107,8 @@ function runInference(jobId, options) {
 }
 
 function assembleArtifacts({ jobId, root, options, outputPsd, layerDir, reportsRoot }) {
+  // レイヤー正規化（inspect_layers.py）→ PSD 組み立て（buildPsd）→ QA（runQa）の
+  // 一連を実行する共通パイプライン。finalize と repair の両方から呼ばれる。
   const defaults = loadDefaults();
   const inspectionReport = path.join(reportsRoot, 'layer-inspection.json');
   const contactSheet = path.join(reportsRoot, 'layer-contact-sheet.jpg');
@@ -161,6 +165,8 @@ function assembleArtifacts({ jobId, root, options, outputPsd, layerDir, reportsR
 function finalize(jobId, options) {
   const { root } = loadJob(jobId);
   const outputPsd = path.join(root, 'output', `${jobId}.psd`);
+  // finalize は初回の PSD 生成のみ。既に存在する場合は repair を使わせる
+  // （finalize が既存結果を上書きして消さないようにする）。
   if (fs.existsSync(outputPsd)) throw new Error('This job is already finalized. Use repair to preserve the existing result.');
   const assembled = assembleArtifacts({
     jobId,
@@ -212,6 +218,8 @@ function repair(jobId, options) {
   if (!manifest.result?.psd) throw new Error('Finalize the job before repairing it.');
   const currentPsd = path.resolve(PROJECT_ROOT, manifest.result.psd);
   if (!fs.existsSync(currentPsd) || !fs.statSync(currentPsd).isFile()) throw new Error('The current PSD is missing.');
+  // repair は修正前の PSD・QA レポートを repairs/<id>/before/ へ退避してから
+  // 結果を反映する。後から修正前後を比較できるようにするためのスナップショット。
   const repairId = nextRepairId(root);
   const repairRoot = path.join(root, 'repairs', repairId);
   const afterRoot = path.join(repairRoot, 'after');
@@ -309,6 +317,8 @@ function splitLr(jobId, options) {
 }
 
 function selfTest() {
+  // 契約（layer-map.json / layer-contract.json）のレイヤー順が、
+  // レンダラの描画前提（body が顔より後ろ等）を満たすことを自動検証する。
   const anime = loadLayerMap();
   const live = loadLayerContract();
   const indexOf = (map) => (name) => map.layers.map((entry) => entry.target).indexOf(name);

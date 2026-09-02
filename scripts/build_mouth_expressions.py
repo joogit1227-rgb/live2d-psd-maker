@@ -54,6 +54,9 @@ def sample_skin(image: Image.Image, roi: tuple[int, int, int, int]) -> tuple[int
 def extract_closed_mouth(
     source: Image.Image,
 ) -> tuple[Image.Image, tuple[int, int, int], dict]:
+    # 口領域から「肌色に対する赤み差」で口線のピクセルを抽出し、
+    # 肌色マットを除去して口のインクのみのレイヤーを作る。
+    # 肌色矩形のまま口レイヤーに残すと、変形時に口の周囲の肌まで動いてしまうため。
     width, height = source.size
     roi = mouth_roi(width, height)
     skin = sample_skin(source, roi)
@@ -152,6 +155,8 @@ def build_open_mouth(
     close: Image.Image,
     skin: tuple[int, int, int],
 ) -> tuple[Image.Image, dict]:
+    # 開き口は閉じ口の輪郭サイズから大きさを導出して描画する。
+    # 口腔・舌の色は元の口線の色から計算する（固定色を使わず色調の破綻を防ぐ）。
     bbox = close_geometry["bbox"]
     center = close_geometry["centroid"]
     close_width = bbox[2] - bbox[0]

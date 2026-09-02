@@ -2,6 +2,8 @@
  * Based on Anime2.5DRig (https://github.com/852wa/Anime2.5DRig)
  * by 852wa (hakoniwa), MIT License.
  */
+// Anime2.5 互換（レイヤー名ベース）のモーション表示。Live2D 命名の PSD には
+// 対応しない。将来削除予定の互換機能で、Live2D PSD の確認はレイヤー編集を使う。
 import type { Anime25RigLayer, Anime25RigResult } from './anime25Rig';
 import {
   createPsdMotionProfileRuntime,

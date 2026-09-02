@@ -8,6 +8,9 @@ function imageData(width, height) {
   return { width, height, data: new Uint8ClampedArray(width * height * 4) };
 }
 
+// ag-psd は PSD 書き出し時に Canvas 実装を要求するが、Node には存在しない。
+// そこで最小のダミー実装を注入し、ag-psd は PSD コンテナの読み書きだけに使い、
+// 画像のデコード/エンコードは自作実装（readPngRgba / writePngRgba）で行う。
 initializeCanvas(
   (width, height) => ({ width, height, getContext: () => ({ createImageData: imageData }) }),
   imageData,
@@ -23,6 +26,8 @@ function paeth(a, b, c) {
 }
 
 export function readPngRgba(file) {
+  // 依存を増やさないための最小 PNG デコーダ（8bit グレー/RGB/RGBA、フィルタ対応）。
+  // ag-psd が要求する { width, height, data } 形式で返す。
   const buffer = fs.readFileSync(file);
   if (buffer.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') throw new Error(`Not a PNG: ${path.basename(file)}`);
   let offset = 8;
@@ -153,6 +158,10 @@ export function buildPsd({ layerDir, output, reportFile, previewPlaceholders = f
   const missingRequired = requiredTargets.filter((target) => !selected.has(target));
   if (missingRequired.length) throw new Error(`Missing required layers: ${missingRequired.join(', ')}`);
 
+  // レイヤーは契約（layer-contract.json / layer-map.json）の並び順で配置する。
+  // Live2D 契約では body → neck → face → 顔パーツ → front hair の順になり、
+  // 先に置いたレイヤーほど後ろ（下）に描画される。Cubism はこの順序を
+  // 「後ろから前」の積み重ねとして読み込む前提。
   const layers = [];
   let width = 0;
   let height = 0;
@@ -170,6 +179,10 @@ export function buildPsd({ layerDir, output, reportFile, previewPlaceholders = f
   fs.mkdirSync(path.dirname(output), { recursive: true });
   const psd = { width, height, imageData: composite(layers, width, height), children: layers };
   fs.writeFileSync(output, writePsdBuffer(psd));
+  // 一見不要に見えるラウンドトリップ検証:
+  // ag-psd のバージョン差異で書き出し後のレイヤー順が変わることがあり、
+  // それがあると Cubism での表示順が崩れる。書いた直後に読み戻して
+  // レイヤー名・順序が一致することを保証する。
   const check = readPsd(new Uint8Array(fs.readFileSync(output)), {
     skipLayerImageData: true,
     skipCompositeImageData: true,
@@ -231,6 +244,8 @@ function pngChunk(type, payload) {
 }
 
 export function writePngRgba(file, image) {
+  // 依存を増やさないための最小 PNG エンコーダ（RGBA・フィルタなし）。
+  // 分割候補の保存や中間レイヤーの書き出しに使う。
   const { width, height, data } = image;
   const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   const ihdr = Buffer.alloc(13);
@@ -256,6 +271,8 @@ export function writePngRgba(file, image) {
 }
 
 export function splitImageLeftRight(image, alphaThreshold = 16) {
+  // アルファ値で重み付けした重心 X を境界に、レイヤーを左右へ分ける。
+  // 元レイヤーは変更せず、分割候補（-l / -r）を別ファイルとして返す。
   const { width, height, data } = image;
   let sx = 0;
   let weight = 0;

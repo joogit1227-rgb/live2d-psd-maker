@@ -2,6 +2,7 @@
  * Based on Anime2.5DRig (https://github.com/852wa/Anime2.5DRig)
  * by 852wa (hakoniwa), MIT License.
  */
+// Anime2.5 互換のリグ解析。Live2D 命名の PSD は対象外（将来削除予定）。
 import { readPsd } from 'ag-psd';
 
 export interface Anime25RigLayer {

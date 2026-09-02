@@ -13,9 +13,14 @@ import {
 } from './utils.mjs';
 import { prepareInference, resolveInferenceBackend } from './inference.mjs';
 
+// ジョブ（1回の変換ワークフロー）の生成・読込・更新を扱う。
+// 状態は .still2rig-psd/jobs/<jobId>/job.json の1ファイルに集約し、
+// CLI と WebUI のどちらもこの manifest を参照する。
 const allowedExtensions = new Set(['.png', '.jpg', '.jpeg', '.webp']);
 
 function verifyMagic(file, extension) {
+  // 拡張子だけでなくマジックバイトで実ファイルの形式を検証する。
+  // 拡張子を偽装したファイルが後段の推論に渡るのを防ぐ。
   const header = fs.readFileSync(file).subarray(0, 16);
   const png = header.subarray(0, 8).toString('hex') === '89504e470d0a1a0a';
   const jpeg = header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff;
@@ -47,6 +52,9 @@ export function prepareJob(inputValue, requestedName) {
   for (const dir of ['input', 'raw', 'processed', 'output', 'reports']) {
     fs.mkdirSync(path.join(root, dir), { recursive: true });
   }
+  // 元画像はジョブ内の input/ へコピーし、sha256 を manifest に記録する。
+  // 以降の run はこのコピーとハッシュを照合するため、元画像の差し替えや
+  // コピー後の劣化に気づくことができる。
   const copiedInput = path.join(root, 'input', `source${extension}`);
   fs.copyFileSync(input, copiedInput);
   const inputSha256 = sha256File(copiedInput);
@@ -62,6 +70,8 @@ export function prepareJob(inputValue, requestedName) {
       bytes: stat.size,
       sha256: inputSha256,
     },
+    // 実行時パラメータ（resolution 等）は prepare 時点の設定をスナップショットする。
+    // configs/default.json を後から変えても、既存ジョブの実行条件は変わらない。
     inference: defaults.seeThrough,
     inferenceBackend,
     result: null,

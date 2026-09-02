@@ -36,6 +36,9 @@ def selected_layers(layer_dir: Path, layer_map: dict) -> list[tuple[str, Path]]:
 
 
 def render(layers: list[tuple[str, Path]], state: str) -> Image.Image:
+    # PSD ビルダーと同じレイヤー順・非表示ルールで合成する。
+    # 最終的な PSD で口を開いた/閉じた状態がどう見えるかを事前に確認するための
+    # プレビュー生成（最終 PSD の品質には影響しない）。
     first = Image.open(layers[0][1]).convert("RGBA")
     composite = Image.new("RGBA", first.size)
     for name, source in layers:

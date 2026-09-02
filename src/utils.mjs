@@ -3,6 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+// プロジェクト共通ユーティリティ。
+// ジョブID・パスを扱う関数は、ユーザー入力由来の文字列がファイルシステムへ
+// 影響する箇所（ディレクトリ名・書き込み先・manifest 記録）の「唯一の入口」。
+// パストラバーサル対策と形式の正規化をここで一括して行う。
 export const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const STATE_ROOT = path.join(PROJECT_ROOT, '.still2rig-psd');
 export const JOBS_ROOT = path.join(STATE_ROOT, 'jobs');
@@ -13,6 +17,8 @@ export function readJson(file) {
 
 export function writeJson(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
+  // 一時ファイルへ書いて rename する（アトミック書き込み）。
+  // 途中で失敗しても既存の manifest が壊れた状態で残らないようにする。
   const temporary = `${file}.tmp-${process.pid}`;
   fs.writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
   fs.renameSync(temporary, file);
@@ -25,6 +31,9 @@ export function sha256File(file) {
 }
 
 export function safeSlug(value) {
+  // ジョブ名をファイルシステムで安全な文字列に正規化する。
+  // この値はディレクトリ名・URL パス要素として使われるため、
+  // '..'・パス区切り・危険な文字を除去し、長さも制限する。
   const slug = value
     .normalize('NFKD')
     .replace(/[^a-zA-Z0-9._-]+/g, '-')
@@ -44,11 +53,16 @@ export function assertJobId(value) {
 export function jobRoot(jobId) {
   assertJobId(jobId);
   const resolved = path.resolve(JOBS_ROOT, jobId);
+  // パストラバーサル防止: 'jobs/' 直下に収まらないパスは例外にする。
+  // jobId 由来のファイルアクセスはすべてこの関数を経由する。
   if (path.dirname(resolved) !== path.resolve(JOBS_ROOT)) throw new Error('Job path escaped the state directory.');
   return resolved;
 }
 
 export function relativeProjectPath(file) {
+  // 成果物パスをプロジェクト相対のスラッシュ区切りで返す。
+  // manifest やレポートにローカル絶対パスを残さないための規約。
+  // プロジェクト外へ出るパスはここで拒否する。
   const rel = path.relative(PROJECT_ROOT, path.resolve(file));
   if (rel.startsWith('..') || path.isAbsolute(rel)) throw new Error('Path is outside the project.');
   return rel.split(path.sep).join('/');

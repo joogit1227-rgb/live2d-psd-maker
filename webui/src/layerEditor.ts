@@ -1,3 +1,7 @@
+// 生成済み PSD のレイヤー編集（表示/非表示・順序変更・単独表示・必須チェック・
+// 元画像比較・再生成）を担当する。書き込みはローカル開発サーバーの API
+// （/api/jobs/...）を通して layer-edits.json と PSD 再生成へ反映される。
+
 interface LayerInfo {
   target: string;
   source: string;

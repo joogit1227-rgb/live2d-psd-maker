@@ -1,5 +1,6 @@
 import { loadDefaults } from './utils.mjs';
 
+// 推論バックエンドの一覧。Colab 経路を削除したため、現在は 'local' のみ。
 export const INFERENCE_BACKENDS = ['local'];
 
 export function resolveInferenceBackend(override, defaults = loadDefaults()) {

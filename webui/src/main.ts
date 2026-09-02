@@ -17,6 +17,11 @@ import {
   type PsdMotionProfile,
 } from './psdMotionProfile';
 
+// WebUI のエントリポイント。生成済み PSD 一覧、Anime2.5 モーションビュー、
+// レイヤー編集（initLayerEditor）を初期化する。
+// 注意: Anime2.5 モーションビュー（rigger.js / anime25Renderer）は Live2D 命名の
+// PSD を表示できない。Live2D PSD の確認はレイヤー編集パネルを使う。
+
 type QaMode = 'static' | 'physics' | 'idle-physics';
 type MotionPreset = 'calm' | 'standard' | 'active' | 'custom';
 type UiMotionTuning = Anime25MotionTuning & { intensity: number };
@@ -59,6 +64,7 @@ declare global {
 }
 
 function requireElement<T extends Element>(selector: string): T {
+  // QA ハーネスが期待する DOM が欠けた状態で起動しないよう、初期化時に一括検証する。
   const element = document.querySelector<T>(selector);
   if (!element) throw new Error(`QA harness DOM is missing ${selector}.`);
   return element;

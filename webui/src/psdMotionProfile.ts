@@ -1,5 +1,8 @@
 import type { Anime25RigResult } from './rig/anime25Rig';
 
+// モーションプロファイル（各パラメータ値 + 自動まばたき設定）の定義と、
+// localStorage / JSON ファイルへの保存・読込・互換性判定を扱う。
+// プロファイルは PSD の SHA-256 単位で保存する（別の PSD に流用しない）。
 export const PSD_MOTION_PROFILE_FORMAT =
   'still2rig-psd-motion-profile' as const;
 export const PSD_MOTION_PROFILE_VERSION = 1 as const;

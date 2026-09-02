@@ -31,6 +31,9 @@ export function localEnvironmentCheck(defaults = loadDefaults()) {
   let revision = null;
   let revisionOk = false;
   if (repositoryOk) {
+    // ピン留めした See-through リビジョンと実リポジトリの HEAD を照合する。
+    // 推論結果は環境依存のため、想定外の変更が混ざると検証済みの結果と
+    // 等価でなくなる（doctor / run の前提）。
     const result = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: repository, encoding: 'utf8' });
     revision = (result.stdout || '').trim() || null;
     revisionOk = result.status === 0 && revision === defaults.seeThrough.revision;
@@ -134,12 +137,16 @@ export function runLocalInference({ jobId, root, manifest, defaults = loadDefaul
 
   const inputPath = path.resolve(PROJECT_ROOT, manifest.input.file);
   if (!fs.existsSync(inputPath)) throw new Error(`Job input missing: ${manifest.input.file}`);
+  // prepare 時に記録した入力ハッシュと照合する。不一致なら元画像が
+  // 差し替えられた可能性が高いため、推論を開始せずに停止する。
   const inputSha256 = sha256File(inputPath);
   if (inputSha256 !== manifest.input.sha256) {
     throw new Error(`input hash mismatch: ${inputSha256} != ${manifest.input.sha256}`);
   }
 
   const destination = path.join(root, 'raw', 'imported');
+  // 既に推論結果があるジョブでは再実行しない。上書きで前の成果物を
+  // 失わせず、新しいジョブ名での再作成を促す。
   if (fs.existsSync(destination) && fs.readdirSync(destination).length > 0) {
     throw new Error(`Local result already exists for job ${jobId}; create a new local job id`);
   }
@@ -166,6 +173,9 @@ export function runLocalInference({ jobId, root, manifest, defaults = loadDefaul
 
   const runtime = runtimeInfo(python);
   const manifestFile = path.join(destination, 'run-manifest.json');
+  // run-manifest.json は See-through 成果物の契約（Colab ワーカー互換）。
+  // finalize がこのファイルを起点に raw/imported/ を解釈するため、
+  // 入力・実行パラメータ・成果物ハッシュを漏れなく記録する。
   const runManifest = {
     schemaVersion: 1,
     producer: 'Still2Rig PSD local worker 0.1.0',

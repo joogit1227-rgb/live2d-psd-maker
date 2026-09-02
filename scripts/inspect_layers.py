@@ -67,6 +67,9 @@ def collect_png_sources(layer_dir: Path) -> tuple[dict[str, Path], str]:
 
 
 def collect_psd_sources(psd_file: Path) -> tuple[dict[str, Path], str, tempfile.TemporaryDirectory]:
+    # PSD の各レイヤーを「フルキャンバス RGBA」へラスタライズして取り出す。
+    # 後続の全工程（clean_alpha / buildPsd / QA）はフルキャンバス画像を前提とするため、
+    # ここでレイヤーの座標（offset）をキャンバス位置へ焼き込む。
     if PSDImage is None:
         raise RuntimeError("Importing a PSD requires psd-tools. Run this command with the project venv python.")
     if not psd_file.is_file():
@@ -91,6 +94,9 @@ def collect_psd_sources(psd_file: Path) -> tuple[dict[str, Path], str, tempfile.
 
 
 def clean_alpha(image: Image.Image, threshold: int, min_pixels: int) -> tuple[Image.Image, int]:
+    # アルファ閾値以下のピクセルを「接続成分（連結ピクセル）単位」で除去する。
+    # 単純な点ノイズだけでなく、小さなゴミの固まりも消せる。最後に MaxFilter(7) で
+    # マスクを膨張させ、アンチエイリアス端の半透明ピクセルを保持したままにする。
     rgba = image.convert("RGBA")
     width, height = rgba.size
     alpha = rgba.getchannel("A").tobytes()
@@ -201,6 +207,9 @@ def main() -> None:
         args.output_dir.mkdir(parents=True, exist_ok=True)
         expression_names = []
         override_names = []
+        # 差し替え・表情レイヤーは、取り込み済みレイヤーと同名であること（差し替え対象が
+        # 存在すること）を必須とし、後段のサイズ検証（image.size != canvas）で
+        # フルキャンバスであることも保証する。
         if args.layer_overrides:
             if not args.layer_overrides.is_dir():
                 raise FileNotFoundError(args.layer_overrides)

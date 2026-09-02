@@ -6,6 +6,8 @@ import { defineConfig } from 'vite';
 import { buildPsd } from '../src/psd.mjs';
 import { loadLayerContract, loadLayerMap, writeJson } from '../src/utils.mjs';
 
+// 生成済み PSD の一覧・取得と、レイヤー編集の書き込み API を提供する Vite プラグイン。
+// サーバーは localhost 限定の開発/プレビュー専用（外部公開を想定しない）。
 const repositoryRoot = path.resolve(import.meta.dirname, '..');
 const configuredJobsRoot = process.env.STILL2RIG_PSD_JOBS_ROOT;
 const jobsRoot = configuredJobsRoot
@@ -95,6 +97,8 @@ function assertJobSegment(value) {
 }
 
 function jobRootFor(jobId) {
+  // 書き込み API が jobs/ の外へ触れないようにするパストラバーサル対策。
+  // ジョブIDは形式検証し、jobsRoot 直下に収まるパスだけを返す。
   const safe = assertJobSegment(jobId);
   const resolved = path.resolve(jobsRoot, safe);
   if (path.dirname(resolved) !== path.resolve(jobsRoot)) throw new Error('Job path escaped the state directory');
@@ -103,6 +107,8 @@ function jobRootFor(jobId) {
 }
 
 function readLayerEdits(jobRoot) {
+  // layer-edits.json は WebUI の編集内容（表示/非表示・順序）を保持する。
+  // 規約: schemaVersion=1、visibility は target 名→bool、order は target 名の配列。
   const parsed = readJson(path.join(jobRoot, 'processed', 'layer-edits.json'));
   return parsed && parsed.schemaVersion === 1
     ? { schemaVersion: 1, visibility: parsed.visibility ?? {}, order: Array.isArray(parsed.order) ? parsed.order : [] }
