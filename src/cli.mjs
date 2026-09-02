@@ -24,8 +24,8 @@ Usage:
   still2rig-psd doctor [--json]
   still2rig-psd prepare IMAGE [--name JOB]
   still2rig-psd run JOB [--backend local]
-  still2rig-psd finalize JOB [--from-psd FILE | --from-layers DIR] [--contract anime25|live2d] [--expressions DIR] [--layer-overrides DIR] [--preview-placeholders]
-  still2rig-psd repair JOB [--from-psd FILE | --from-layers DIR] [--contract anime25|live2d] [--expressions DIR] [--layer-overrides DIR] [--preview-placeholders]
+  still2rig-psd finalize JOB [--from-psd FILE | --from-layers DIR] [--contract anime25|live2d] [--expressions DIR] [--layer-overrides DIR] [--preview-placeholders] [--jsonl]
+  still2rig-psd repair JOB [--from-psd FILE | --from-layers DIR] [--contract anime25|live2d] [--expressions DIR] [--layer-overrides DIR] [--preview-placeholders] [--jsonl]
   still2rig-psd split-lr JOB --layer NAME.png [--adopt|--reject]
   still2rig-psd status [JOB] [--json]
   still2rig-psd self-test
@@ -90,10 +90,24 @@ function runPython(script, args, pythonOverride) {
   return (result.stdout || '').trim();
 }
 
+// JSONL モード: 長時間タスクのステージ遷移を機械向け（JSON Lines）で stdout へ出す。
+// デスクトップアプリ（desktop-app）が1行ずつ読んで UI に反映する。
+// 契約: {"type":"stage","stage":"..."} / {"type":"warning","message":"..."} / {"type":"result","..."}
+// 既定出力（JSON 1個）は CLI 利用者向けのまま残し、--jsonl 指定時だけ有効になる。
+function emitJsonl(options, event) {
+  if (!options['jsonl']) return;
+  console.log(JSON.stringify(event));
+}
+
 function runInference(jobId, options) {
   const { root, manifest } = loadJob(jobId);
   resolveInferenceBackend(options.backend ?? manifest.inferenceBackend);
+  // See-through 推論の前後でステージを通知する。推論内部の詳細%は
+  // Python 側の JSONL イベント追加（将来課題）まで出さない。
+  emitJsonl(options, { type: 'stage', stage: 'model_loading' });
+  emitJsonl(options, { type: 'stage', stage: 'inference' });
   const result = runLocalInference({ jobId, root, manifest });
+  emitJsonl(options, { type: 'stage', stage: 'psd_assembly' });
   updateJob(jobId, (job) => ({
     ...job,
     state: 'imported',
@@ -103,6 +117,7 @@ function runInference(jobId, options) {
       runManifest: result.runManifest,
     },
   }));
+  emitJsonl(options, { type: 'result', jobId, backend: 'local', psd: result.psd, stage: result.stage });
   return result;
 }
 
@@ -142,6 +157,7 @@ function assembleArtifacts({ jobId, root, options, outputPsd, layerDir, reportsR
   if (options.expressions) inspectArgs.push('--expressions', path.resolve(options.expressions));
   if (options['layer-overrides']) inspectArgs.push('--layer-overrides', path.resolve(options['layer-overrides']));
   // PSD 読み込みには psd-tools が必要なため、project venv の python で実行する。
+  emitJsonl(options, { type: 'stage', stage: 'layer_normalize' });
   if (inputType === 'psd') {
     runPython('inspect_layers.py', inspectArgs, localEnvironment().python);
   } else {
@@ -150,6 +166,7 @@ function assembleArtifacts({ jobId, root, options, outputPsd, layerDir, reportsR
   const buildReportFile = path.join(reportsRoot, 'psd-build.json');
   // 既定契約は Live2D。Anime2.5 互換は明示的に --contract anime25 で選ぶ。
   const contract = options['contract'] === 'anime25' ? loadLayerMap() : loadLayerContract();
+  emitJsonl(options, { type: 'stage', stage: 'psd_build' });
   const build = buildPsd({
     layerDir,
     output: outputPsd,
@@ -158,6 +175,7 @@ function assembleArtifacts({ jobId, root, options, outputPsd, layerDir, reportsR
     contract,
   });
   const qaReportFile = path.join(reportsRoot, 'qa-report.json');
+  emitJsonl(options, { type: 'stage', stage: 'qa' });
   const qa = runQa({ psdFile: outputPsd, layerDir, buildReportFile, reportFile: qaReportFile, contract });
   return { build, qa, outputPsd, qaReportFile, contactSheet, buildReportFile, inspectionReport, contractName: options['contract'] === 'anime25' ? 'anime25' : 'live2d' };
 }
@@ -190,6 +208,7 @@ function finalize(jobId, options) {
       productionReady: assembled.qa.productionReady,
     },
   }));
+  emitJsonl(options, { type: 'result', jobId, psd: relativeProjectPath(outputPsd), productionReady: assembled.qa.productionReady });
   return { jobId, build: assembled.build, qa: assembled.qa };
 }
 
@@ -268,6 +287,7 @@ function repair(jobId, options) {
       repairs: [...(job.result.repairs || []), { repairId, createdAt, before, after }],
     },
   }));
+  emitJsonl(options, { type: 'result', jobId, repairId, psd: relativeProjectPath(currentPsd), productionReady: assembled.qa.productionReady });
   return { jobId, repairId, before, build: assembled.build, qa: assembled.qa, result: after };
 }
 
@@ -360,11 +380,14 @@ export async function main(argv = process.argv.slice(2)) {
     print(prepareJob(positional[0], options.name), true);
   } else if (command === 'run') {
     if (!positional[0]) throw new Error('Usage: still2rig-psd run JOB [--backend local]');
-    print(runInference(positional[0], options), options.json);
+    const result = runInference(positional[0], options);
+    if (!options['jsonl']) print(result, options.json);
   } else if (command === 'finalize') {
-    print(finalize(positional[0], options), true);
+    const result = finalize(positional[0], options);
+    if (!options['jsonl']) print(result, true);
   } else if (command === 'repair') {
-    print(repair(positional[0], options), true);
+    const result = repair(positional[0], options);
+    if (!options['jsonl']) print(result, true);
   } else if (command === 'split-lr') {
     print(splitLr(positional[0], options), options.json);
   } else if (command === 'status') {

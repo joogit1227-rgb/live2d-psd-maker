@@ -96,7 +96,7 @@ Tauri → 同梱Node → 既存CLI → Python → PSD生成 が実際に動作�
 
 ## STEP 2-2：正式な Tauri 化（JSONL 通信契約・実行制御）
 
-- **Status**: `[ ]` 未着手
+- **Status**: `[x]` 完了
 
 - **目的**: 人間向けログの解析に依存しない機械向け通信契約を Tauri ↔ Node 間に定義し、キャンセル等の実行制御を備えた正式なデスクトップ UI を実装する。
 
@@ -109,9 +109,26 @@ Tauri → 同梱Node → 既存CLI → Python → PSD生成 が実際に動作�
 
 - **完了条件**: 通信契約が実装され、キャンセル・子プロセス停止・二重実行防止が動作し、将来 Node → Rust に置き換えても UI 側がほぼ無変更で済む構造になっている。
 
-- **実装結果**: （着手後に記録）
+- **実装結果**: （2026-09-02 記録）
+  - **通信契約（Node 側）**: 既存 CLI（`src/cli.mjs`）に `--jsonl` フラグを追加。長時間タスクのステージ遷移を stdout へ JSON Lines で出力する。
+    - 契約: `{"type":"stage","stage":"..."}` / `{"type":"result","jobId":"...","psd":"..."}`。既定の JSON 出力は `--jsonl` 時には抑止。
+    - 対象コマンド: `run`（model_loading → inference → psd_assembly）、`finalize` / `repair`（layer_normalize → psd_build → qa → result）。
+  - **実行制御（Rust 側 / `desktop-app/src-tauri`）**: `PipelineState`（実行中 Child の保持）を追加。
+    - `run_pipeline`（async）: 既存 CLI を `--jsonl` 付きで spawn し、stdout の JSONL を `pipeline-event` として UI へ emit。二重実行防止・ログ保存（`.still2rig-psd/desktop-logs/*.jsonl`）を実装。
+    - `cancel_pipeline`: 実行中の子プロセスを kill。ウィンドウ終了時（`on_window_event`）も子プロセスを停止。
+    - `EventSink` でイベント通知を抽象化（`spawn_pipeline_with_sink`）。将来 Node → Rust 置き換え時も UI 側の変更を最小化。
+    - `run-sample-pipeline.mjs`: サンプルPSD生成（レイヤー生成 → prepare → finalize）を JSONL 付きで実行する Node スクリプト。
+  - **フロント（desktop-app/src）**: `pipeline-event` を listen し、ステージを日本語表示（「レイヤーを分離中」「PSD を作成中」等）。キャンセルボタン・実行中ボタン無効化を実装。
+  - **進捗表示**: ステージ表示を採用。正確な % は将来課題（Python 側の JSONL イベント追加で検討）。
 
-- **検証結果**: （着手後に記録）
+- **検証結果**: （2026-09-02 記録）
+  - `cargo test`（desktop-app/src-tauri）: **4/4 パス**（既存2 + JSONL 契約 + EventSink 収集）。
+    - `node_cli_emits_jsonl_events_for_finalize` — `finalize --jsonl` が stage / result の JSONL を出力。
+    - `pipeline_sink_collects_jsonl_events` — `spawn_pipeline_with_sink` が JSONL イベントを収集し成功を返す。
+  - 手動: `finalize --jsonl` / `run-sample-pipeline.mjs` が JSONL のみを出力することを確認。
+  - `npm run desktop:dev`（tauri dev）: ウィンドウ起動・`[boot-probe] self-test exit_code=0` を確認。
+  - 既存パイプライン: `npm test` 17/17・`self-test` ok・`doctor` ok。
+  - 備考: キャンセル・二重実行の GUI 操作確認は STEP 3（WebdriverIO E2E）で自動化予定。
 
 ---
 

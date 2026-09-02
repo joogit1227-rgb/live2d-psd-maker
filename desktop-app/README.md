@@ -1,8 +1,9 @@
-# Still2Rig PSD デスクトップアプリ（最小疎通）
+# Still2Rig PSD デスクトップアプリ
 
 既存の CLI（Node.js）と Python（See-through / `inspect_layers.py`）を、
-Tauri デスクトップアプリから子プロセスとして呼び出す最小構成。
-`docs/desktop-app-roadmap.md` の **STEP 2-1（最小疎通実証）** に対応する。
+Tauri デスクトップアプリから子プロセスとして呼び出す構成。
+`docs/desktop-app-roadmap.md` の **STEP 2-1（最小疎通実証）** と
+**STEP 2-2（JSONL 通信契約・実行制御）** に対応する。
 
 ## 前提
 
@@ -21,8 +22,19 @@ npm run desktop:dev
 
 - **自己診断** — 既存 CLI（`self-test`）が Node から呼べること
 - **環境確認** — Python まで到達できること（`doctor`）
-- **サンプルPSD生成** — `--from-layers` で既存の PSD 生成まで到達できること
-  （GPU 推論は流さず、`scripts/generate-sample-layers.mjs` で作ったテスト用レイヤーを使う）
+- **サンプルPSD生成** — ステージ表示（「レイヤーを整理中」「PSD を組み立て中」等）と
+  キャンセルを確認できる。GPU 推論は流さず、テスト用レイヤーで PSD 生成まで実行する。
+
+## 通信契約（JSONL）
+
+長時間タスク（finalize / repair / run）の進行状況は、既存 CLI の `--jsonl` フラグで
+stdout に JSON Lines として出力される。
+
+- `{"type":"stage","stage":"layer_normalize"}` — ステージ遷移
+- `{"type":"result","jobId":"...","psd":"..."}` — 完了
+
+Rust 側（`run_pipeline`）が1行ずつ読み、`pipeline-event` として UI へ送る。
+実行中はキャンセル可能（`cancel_pipeline`）。受信ログは `.still2rig-psd/desktop-logs/` に保存される。
 
 ## Rust テスト
 
@@ -31,12 +43,16 @@ cd src-tauri
 cargo test
 ```
 
-- `node_cli_reaches_node_and_python` — Tauri コマンドの実装から Node / Python へ到達
-- `node_cli_generates_psd_from_sample_layers` — Tauri → Node → 既存 CLI → Python → PSD 生成の疎通
+- `node_cli_reaches_node_and_python` — Node / Python への到達
+- `node_cli_generates_psd_from_sample_layers` — 既存 PSD 生成の疎通
+- `node_cli_emits_jsonl_events_for_finalize` — `--jsonl` が stage / result を出力
+- `pipeline_sink_collects_jsonl_events` — 実行制御（EventSink）がイベントを収集
 
 ## 構成メモ
 
-- `src-tauri/src/lib.rs` — `run_cli` / `run_sample` コマンド。
+- `src-tauri/src/lib.rs` — `run_cli` / `run_pipeline` / `cancel_pipeline` / `run_sample_pipeline` コマンド。
   Node のパスは環境変数 `STILL2RIG_PSD_NODE`、プロジェクトルートは `STILL2RIG_PSD_ROOT` で上書き可能。
+- `scripts/run-sample-pipeline.mjs` — サンプルPSD生成を JSONL 付きで実行する Node スクリプト。
 - 将来: `node.exe` を sidecar（`externalBin`）として同梱し、`STILL2RIG_PSD_ROOT` を配布先へ差し替える。
+
 

@@ -6,13 +6,30 @@ use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::process::{Child, Command as TokioCommand};
 
 #[derive(Debug, Serialize)]
 struct CliOutput {
     exit_code: i32,
     stdout: String,
     stderr: String,
+}
+
+/// 実行制御の状態。実行中の子プロセスを保持し、キャンセル・二重実行防止に使う。
+struct PipelineState {
+    running: Mutex<Option<Child>>,
+}
+
+impl Default for PipelineState {
+    fn default() -> Self {
+        Self {
+            running: Mutex::new(None),
+        }
+    }
 }
 
 /// リポジトリルート（bin/・configs/・src/ の置き場所）を解決する。
@@ -159,9 +176,162 @@ fn run_sample() -> Result<serde_json::Value, String> {
     }))
 }
 
+/// JSONL イベントの通知先。UI への送信・テストでの収集を抽象化する。
+/// （将来 Node → Rust 置き換え時も、UI 側の変更を最小にできる）
+type EventSink = Box<dyn Fn(serde_json::Value) + Send + Sync>;
+
+/// 指定した Node スクリプトを JSONL モードで実行する（コア実装）。
+/// - stdout は JSON Lines として1行ずつ読み、sink へ渡す。
+/// - 実行中は PipelineState で管理し、二重実行を防ぐ。
+/// - 受信した JSONL は .still2rig-psd/desktop-logs/ へ保存する（診断用）。
+async fn spawn_pipeline_with_sink(
+    state: &PipelineState,
+    script: &Path,
+    args: &[String],
+    sink: EventSink,
+) -> Result<serde_json::Value, String> {
+    let root = project_root()?;
+    let node = node_command();
+
+    let mut child = TokioCommand::new(&node)
+        .arg(script)
+        .args(args)
+        .current_dir(&root)
+        .env("PYTHONUTF8", "1")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Node の起動に失敗しました ({node}): {e}"))?;
+
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "stdout を取得できませんでした".to_string())?;
+
+    // 二重実行防止: 既に実行中なら、起動した子プロセスを止めてエラーを返す。
+    {
+        let mut running = state.running.lock().map_err(|e| e.to_string())?;
+        if running.is_some() {
+            let _ = child.start_kill();
+            return Err("すでに処理を実行中です。完了するまでお待ちください。".to_string());
+        }
+        *running = Some(child);
+    }
+
+    // JSONL のログ保存先（Git 管理外の .still2rig-psd/desktop-logs/）。
+    let log_dir = root.join(".still2rig-psd").join("desktop-logs");
+    let _ = fs::create_dir_all(&log_dir);
+    let log_file = log_dir.join(format!("pipeline-{}.jsonl", unique_suffix()));
+
+    // stdout（JSON Lines）を1行ずつ読み、sink へ渡す + ログへ追記する。
+    let mut reader = BufReader::new(stdout).lines();
+    while let Ok(Some(line)) = reader.next_line().await {
+        if let Ok(event) = serde_json::from_str::<serde_json::Value>(&line) {
+            sink(event);
+        }
+        if let Ok(mut file) = tokio::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log_file)
+            .await
+        {
+            use tokio::io::AsyncWriteExt;
+            let _ = file.write_all(format!("{line}\n").as_bytes()).await;
+        }
+    }
+
+    // 完了を待つ。キャンセルされた場合は cancel_pipeline が running を空にしている。
+    // ロックは child を取り出すブロック内で解放し、await をまたがないようにする。
+    let mut child = {
+        let mut running = state.running.lock().map_err(|e| e.to_string())?;
+        match running.take() {
+            Some(child) => child,
+            None => return Ok(serde_json::json!({ "cancelled": true })),
+        }
+    };
+    let status = child.wait().await.map_err(|e| e.to_string())?;
+
+    Ok(serde_json::json!({
+        "exitCode": status.code().unwrap_or(-1),
+        "log": log_file.display().to_string(),
+    }))
+}
+
+/// spawn_pipeline_with_sink の Tauri 版。イベントを `pipeline-event` として UI へ送信する。
+async fn spawn_pipeline(
+    app: &AppHandle,
+    state: &State<'_, PipelineState>,
+    script: &Path,
+    args: &[String],
+) -> Result<serde_json::Value, String> {
+    let app = app.clone();
+    let sink: EventSink = Box::new(move |event| {
+        let _ = app.emit("pipeline-event", event);
+    });
+    spawn_pipeline_with_sink(state, script, args, sink).await
+}
+
+/// 既存 CLI（bin/still2rig-psd.mjs）を JSONL モードで実行する。
+/// 例: run_pipeline(["finalize", "job", "--from-layers", "dir", "--jsonl"])
+#[tauri::command]
+async fn run_pipeline(
+    app: AppHandle,
+    state: State<'_, PipelineState>,
+    args: Vec<String>,
+) -> Result<serde_json::Value, String> {
+    let root = project_root()?;
+    let script = root.join("bin").join("still2rig-psd.mjs");
+    if !script.is_file() {
+        return Err(format!("CLI スクリプトが見つかりません: {}", script.display()));
+    }
+    spawn_pipeline(&app, &state, &script, &args).await
+}
+
+/// サンプル PSD 生成（desktop-app/scripts/run-sample-pipeline.mjs）を JSONL モードで実行する。
+#[tauri::command]
+async fn run_sample_pipeline(
+    app: AppHandle,
+    state: State<'_, PipelineState>,
+) -> Result<serde_json::Value, String> {
+    let root = project_root()?;
+    let script = root
+        .join("desktop-app")
+        .join("scripts")
+        .join("run-sample-pipeline.mjs");
+    if !script.is_file() {
+        return Err(format!("サンプル生成スクリプトが見つかりません: {}", script.display()));
+    }
+    spawn_pipeline(&app, &state, &script, &[]).await
+}
+
+/// 実行中のパイプラインをキャンセルする（子プロセスを kill して状態を空にする）。
+#[tauri::command]
+fn cancel_pipeline(state: State<'_, PipelineState>) -> Result<(), String> {
+    let mut running = state.running.lock().map_err(|e| e.to_string())?;
+    if let Some(child) = running.as_mut() {
+        let _ = child.start_kill();
+    }
+    *running = None;
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(PipelineState::default())
+        // ウィンドウを閉じるときに実行中の子プロセスを止める（取り残し防止）。
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { .. } = event {
+                if let Some(state) = window.try_state::<PipelineState>() {
+                    if let Ok(mut running) = state.running.lock() {
+                        if let Some(child) = running.as_mut() {
+                            let _ = child.start_kill();
+                        }
+                        *running = None;
+                    }
+                }
+            }
+        })
         .setup(|_app| {
             // 最小疎通の実証ログ: アプリ起動時に既存 CLI へ到達できることを確認する。
             // （STEP 2-1C の疎通プローブ。GUI ボタンの自動操作は STEP 3 の E2E で検証）
@@ -177,7 +347,13 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![run_cli, run_sample])
+        .invoke_handler(tauri::generate_handler![
+            run_cli,
+            run_sample,
+            run_pipeline,
+            run_sample_pipeline,
+            cancel_pipeline
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
@@ -259,6 +435,124 @@ mod tests {
         // 後始末（QA 用の生成物は残さない）
         let _ = fs::remove_dir_all(&work);
         let _ = fs::remove_dir_all(root.join(".still2rig-psd").join("jobs").join(&job_id));
+    }
+
+    #[test]
+    fn node_cli_emits_jsonl_events_for_finalize() {
+        // 既存 CLI の --jsonl モードが、機械向け JSONL イベント（stage / result）を
+        // stdout へ出力することを確認する（STEP 2-2 の通信契約）。
+        let root = project_root().expect("プロジェクトルートを解決");
+        let suffix = unique_suffix();
+        let job_id = format!("desktop-jsonl-{suffix}");
+        let work = root
+            .join(".still2rig-psd")
+            .join("desktop-jsonl")
+            .join(&suffix);
+        let layers_dir = work.join("layers");
+        let input_png = work.join("input.png");
+        fs::create_dir_all(&layers_dir).expect("作業ディレクトリを作成");
+
+        let gen_script = root
+            .join("desktop-app")
+            .join("scripts")
+            .join("generate-sample-layers.mjs");
+        let gen = run_node_script(
+            &gen_script,
+            &[
+                format!("--output-dir={}", layers_dir.display()),
+                format!("--input={}", input_png.display()),
+            ],
+        )
+        .expect("サンプルレイヤー生成に失敗");
+        assert_eq!(gen.exit_code, 0, "stderr: {}", gen.stderr);
+
+        let prepare = run_cli(vec![
+            "prepare".to_string(),
+            input_png.display().to_string(),
+            "--name".to_string(),
+            job_id.clone(),
+        ])
+        .expect("prepare に失敗");
+        assert_eq!(prepare.exit_code, 0, "stderr: {}", prepare.stderr);
+
+        let finalize = run_cli(vec![
+            "finalize".to_string(),
+            job_id.clone(),
+            "--from-layers".to_string(),
+            layers_dir.display().to_string(),
+            "--jsonl".to_string(),
+        ])
+        .expect("finalize に失敗");
+        assert_eq!(finalize.exit_code, 0, "stderr: {}", finalize.stderr);
+
+        // stdout が JSONL（stage / result）であることを検証する。
+        let lines: Vec<&str> = finalize.stdout.lines().collect();
+        assert!(lines.len() >= 4, "JSONL イベントが不足: {}", finalize.stdout);
+        for line in &lines {
+            let event: serde_json::Value =
+                serde_json::from_str(line).expect("JSONL 行であること");
+            assert!(event["type"].is_string(), "type フィールドが必要: {line}");
+        }
+        assert!(
+            lines.iter().any(|line| line.contains("\"type\":\"stage\"")),
+            "stage イベントが必要: {}",
+            finalize.stdout
+        );
+        assert!(
+            lines.iter().any(|line| line.contains("\"type\":\"result\"")),
+            "result イベントが必要: {}",
+            finalize.stdout
+        );
+
+        let _ = fs::remove_dir_all(&work);
+        let _ = fs::remove_dir_all(root.join(".still2rig-psd").join("jobs").join(&job_id));
+    }
+
+    #[tokio::test]
+    async fn pipeline_sink_collects_jsonl_events() {
+        // spawn_pipeline_with_sink が JSONL イベントを sink へ渡し、
+        // 実行制御（完了・ログ保存）を返すことを検証する（STEP 2-2 の通信契約）。
+        let root = project_root().expect("プロジェクトルートを解決");
+        let state = PipelineState::default();
+        let script = root
+            .join("desktop-app")
+            .join("scripts")
+            .join("run-sample-pipeline.mjs");
+
+        let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let events_for_sink = std::sync::Arc::clone(&events);
+        let sink: EventSink = Box::new(move |event| {
+            events_for_sink
+                .lock()
+                .expect("イベント収集ロック")
+                .push(event);
+        });
+
+        let result = spawn_pipeline_with_sink(&state, &script, &[], sink)
+            .await
+            .expect("パイプラインの実行に失敗");
+        assert_eq!(result["exitCode"], 0, "result: {result}");
+
+        let events = events.lock().expect("イベント収集ロック");
+        assert!(
+            events.iter().any(|event| event["type"] == "stage"),
+            "stage イベントが必要: {events:?}"
+        );
+        assert!(
+            events.iter().any(|event| event["type"] == "result"),
+            "result イベントが必要: {events:?}"
+        );
+
+        // 後始末（テストで生成されたサンプルジョブとログを残さない）
+        let _ = fs::remove_dir_all(root.join(".still2rig-psd").join("desktop-sample"));
+        let _ = fs::remove_dir_all(root.join(".still2rig-psd").join("desktop-logs"));
+        if let Ok(entries) = fs::read_dir(root.join(".still2rig-psd").join("jobs")) {
+            for entry in entries.flatten() {
+                if entry.file_name().to_string_lossy().starts_with("desktop-sample-") {
+                    let _ = fs::remove_dir_all(entry.path());
+                }
+            }
+        }
     }
 }
 
