@@ -48,6 +48,24 @@ cargo test
 - `node_cli_emits_jsonl_events_for_finalize` — `--jsonl` が stage / result を出力
 - `pipeline_sink_collects_jsonl_events` — 実行制御（EventSink）がイベントを収集
 
+## E2E テスト（WebdriverIO + tauri-driver）
+
+デスクトップアプリを実際に起動して UI を操作する E2E テスト（STEP 3）。
+
+```bash
+npm run test:e2e
+```
+
+前提:
+- `tauri-driver` が PATH にインストール済み（`cargo install tauri-driver`）
+- アプリの debug バイナリが最新であること（`cd src-tauri && cargo build`）
+
+検証シナリオ（`e2e/desktop.spec.ts`）:
+- 起動時の自己診断が自動実行され成功する
+- サンプルPSD生成がステージ表示を経て成功する
+- キャンセルボタンが初期状態で無効、環境確認が実行できる
+- エラー系（不明なジョブのエラーがフロントへ返る）
+
 ## 構成メモ
 
 - `src-tauri/src/lib.rs` — `run_cli` / `run_pipeline` / `cancel_pipeline` / `run_sample_pipeline` コマンド。

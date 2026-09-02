@@ -224,9 +224,14 @@ async fn spawn_pipeline_with_sink(
     let log_file = log_dir.join(format!("pipeline-{}.jsonl", unique_suffix()));
 
     // stdout（JSON Lines）を1行ずつ読み、sink へ渡す + ログへ追記する。
+    // 最後の result イベント（jobId / psd）は戻り値にも含め、UI で表示できるようにする。
+    let mut last_result: Option<serde_json::Value> = None;
     let mut reader = BufReader::new(stdout).lines();
     while let Ok(Some(line)) = reader.next_line().await {
         if let Ok(event) = serde_json::from_str::<serde_json::Value>(&line) {
+            if event["type"] == "result" {
+                last_result = Some(event.clone());
+            }
             sink(event);
         }
         if let Ok(mut file) = tokio::fs::OpenOptions::new()
@@ -254,6 +259,7 @@ async fn spawn_pipeline_with_sink(
     Ok(serde_json::json!({
         "exitCode": status.code().unwrap_or(-1),
         "log": log_file.display().to_string(),
+        "result": last_result,
     }))
 }
 

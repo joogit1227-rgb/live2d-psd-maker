@@ -134,7 +134,7 @@ Tauri → 同梱Node → 既存CLI → Python → PSD生成 が実際に動作�
 
 ## STEP 3：WebdriverIO E2E + UI 改善
 
-- **Status**: `[ ]` 未着手
+- **Status**: `[x]` 完了
 
 - **目的**: デスクトップアプリとしての E2E テストを整備し、初見のユーザーが使える日本語 UI に仕上げる。
 
@@ -147,9 +147,20 @@ Tauri → 同梱Node → 既存CLI → Python → PSD生成 が実際に動作�
 
 - **完了条件**: Tauri アプリ E2E が WebdriverIO で実行でき、主要フローが通る。日本語 UI が整備され、エラー系の表示が確認できる。
 
-- **実装結果**: （着手後に記録）
+- **実装結果**: （2026-09-02 記録）
+  - **E2E 基盤**: `desktop-app/` に WebdriverIO + `@wdio/tauri-service`（driverProvider: external = tauri-driver）を導入。`npm run test:e2e`（wdio.conf.ts）で実行。
+  - **E2E シナリオ**（`e2e/desktop.spec.ts`）: 起動時の自己診断 / サンプルPSD生成（ステージ表示・キャンセル状態）/ 環境確認 / エラー系。
+    - エラー系: 不明なジョブの finalize が exit_code=1 と stderr（Unknown job）で返ることを確認。
+  - 推論は GPU を使わず、`--from-layers` とサンプルレイヤー生成で代替（30分の推論は流さない）。
+  - **lib.rs 改善**: `spawn_pipeline_with_sink` の戻り値に最後の result イベント（jobId / psd）を含めるよう変更（E2E と UI で生成結果を表示するため）。
+  - **UI**: 日本語 UI・実行中ボタン無効化・キャンセルボタンは STEP 2-2 実装分を E2E で検証。desktop-app に Anime2.5 レンダラは無いため、Live2D PSD の確認はレイヤー編集（将来）で行う方針。
 
-- **検証結果**: （着手後に記録）
+- **検証結果**: （2026-09-02 記録）
+  - `npm run test:e2e`（WebdriverIO + tauri-driver）: **4/4 パス**（約4分）。
+    - 起動時自己診断 / サンプルPSD生成（ステージ表示を経て成功）/ キャンセルボタン初期状態と環境確認 / エラー系。
+  - `cargo test` 4/4・既存 `npm test` 17/17・`self-test` ok・`doctor` ok。
+  - WebUI 単体の Playwright QA は既存のまま維持（STEP 3 では再実行対象外）。
+  - 備考: tauri-driver は `cargo install tauri-driver` で導入。アプリは debug ビルド（`cargo build`）を使用。
 
 ---
 
