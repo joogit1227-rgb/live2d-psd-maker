@@ -124,7 +124,8 @@ pre {
   }
 }
 
-.setup {
+.setup,
+.convert {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
@@ -132,7 +133,8 @@ pre {
   padding-top: 1rem;
 }
 
-.setup h2 {
+.setup h2,
+.convert h2 {
   margin: 0;
   font-size: 1.1rem;
 }

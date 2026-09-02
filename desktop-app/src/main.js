@@ -32,6 +32,13 @@ const setupNodes = {
 const setupSummary = document.querySelector("#setup-summary");
 const modelsDownloadButton = document.querySelector("#btn-models-download");
 
+// 画像変換（ファイル選択 → See-through → PSD）の要素
+const openImageButton = document.querySelector("#btn-open-image");
+const convertButton = document.querySelector("#btn-convert");
+const cancelConvertButton = document.querySelector("#btn-cancel-convert");
+const convertStatusNode = document.querySelector("#convert-status");
+const convertImageNode = document.querySelector("#convert-image");
+
 function setStatus(text) {
   statusNode.textContent = text;
 }
@@ -170,18 +177,153 @@ async function downloadModels() {
   }
 }
 
+// ===== 画像変換（ファイル選択 → See-through → PSD）=====
+
+let selectedImagePath = null;
+let converting = false;
+
+function setConvertStatus(text) {
+  convertStatusNode.textContent = text;
+}
+
+// 変換中は全ボタンを無効化し、変換用キャンセルのみ有効にする。
+function setConverting(value) {
+  converting = value;
+  setBusy(value);
+  cancelConvertButton.disabled = !value;
+  if (!value) {
+    openImageButton.disabled = false;
+    convertButton.disabled = !selectedImagePath;
+  }
+}
+
+// ファイル選択ダイアログの戻り値から画像パスを取り出す（形式の揺れに対応）。
+function extractImagePath(selected) {
+  if (!selected) return null;
+  if (typeof selected === "string") return selected;
+  if (Array.isArray(selected)) {
+    for (const item of selected) {
+      const path = extractImagePath(item);
+      if (path) return path;
+    }
+    return null;
+  }
+  if (typeof selected === "object" && typeof selected.path === "string") {
+    return selected.path;
+  }
+  return null;
+}
+
+// 画像ファイルの選択（OS のファイル選択ダイアログ）。
+async function openImageDialog() {
+  if (converting) return;
+  try {
+    const selected = await invoke("plugin:dialog|open", {
+      options: {
+        multiple: false,
+        title: "変換する画像を選択",
+        filters: [
+          { name: "画像ファイル", extensions: ["png", "jpg", "jpeg", "webp"] },
+        ],
+      },
+    });
+    const imagePath = extractImagePath(selected);
+    if (imagePath) {
+      selectedImagePath = imagePath;
+      convertImageNode.textContent = `選択した画像: ${imagePath}`;
+      convertButton.disabled = false;
+      setConvertStatus("画像を選択しました。「変換を開始」を押してください。");
+    } else {
+      setConvertStatus("画像が選ばれませんでした（キャンセル）。");
+    }
+  } catch (error) {
+    setConvertStatus("画像の選択に失敗しました");
+    convertImageNode.textContent = String(error);
+  }
+}
+
+// 画像 → See-through（約30分）→ PSD の変換を実行する。
+async function startConversion() {
+  if (!selectedImagePath || converting) return;
+  setConverting(true);
+  const jobId = `convert-${Date.now()}`;
+  try {
+    // 1. 入力の準備（検証・ジョブ作成）
+    setConvertStatus("入力画像を準備中…");
+    await invoke("run_cli", {
+      args: ["prepare", selectedImagePath, "--name", jobId],
+    });
+
+    // 2. See-through 推論（約30分。進捗は pipeline-event でステージ表示）
+    setConvertStatus("レイヤー分離を実行中（目安 30分）…");
+    const runResult = await invoke("run_pipeline", {
+      args: ["run", jobId, "--backend", "local", "--jsonl"],
+    });
+    if (runResult && runResult.cancelled) {
+      setConvertStatus("キャンセルしました");
+      return;
+    }
+    if (runResult && runResult.exitCode !== 0) {
+      setConvertStatus("レイヤー分離に失敗しました");
+      return;
+    }
+
+    // 3. PSD 組み立て
+    setConvertStatus("PSD を作成中…");
+    const finalizeResult = await invoke("run_pipeline", {
+      args: ["finalize", jobId, "--jsonl"],
+    });
+    if (finalizeResult && finalizeResult.cancelled) {
+      setConvertStatus("キャンセルしました");
+      return;
+    }
+    if (finalizeResult && finalizeResult.exitCode !== 0) {
+      setConvertStatus("PSD の作成に失敗しました");
+      return;
+    }
+
+    setConvertStatus("PSD の作成が完了しました");
+    resultNode.textContent = JSON.stringify(
+      { jobId, result: finalizeResult.result || null },
+      null,
+      2,
+    );
+  } catch (error) {
+    setConvertStatus("変換に失敗しました");
+    convertImageNode.textContent = String(error);
+  } finally {
+    setConverting(false);
+  }
+}
+
+// 実行中の変換（See-through 推論など）をキャンセルする。
+async function cancelConversion() {
+  try {
+    await invoke("cancel_pipeline");
+    setConvertStatus("キャンセルを送信しました");
+  } catch (error) {
+    setConvertStatus("キャンセルに失敗しました");
+    convertImageNode.textContent = String(error);
+  }
+}
+
 window.addEventListener("DOMContentLoaded", () => {
   document.querySelector("#btn-self-test").addEventListener("click", () => runCli(["self-test"]));
   document.querySelector("#btn-doctor").addEventListener("click", () => runCli(["doctor", "--json"]));
   document.querySelector("#btn-sample").addEventListener("click", () => runSamplePipeline());
   cancelButton.addEventListener("click", () => cancelPipeline());
   modelsDownloadButton.addEventListener("click", () => downloadModels());
+  openImageButton.addEventListener("click", () => openImageDialog());
+  convertButton.addEventListener("click", () => startConversion());
+  cancelConvertButton.addEventListener("click", () => cancelConversion());
 
   // 実行中タスクのステージ遷移（JSONL イベント）を受信して表示する。
   void listen("pipeline-event", (event) => {
     const payload = event.payload;
     if (payload && payload.type === "stage") {
-      setStatus(STAGE_LABELS[payload.stage] || "処理中…");
+      const label = STAGE_LABELS[payload.stage] || "処理中…";
+      setStatus(label);
+      if (converting) setConvertStatus(label);
     } else if (payload && payload.type === "model") {
       setStatus(`モデルを取得中: ${payload.name}`);
     }

@@ -385,6 +385,7 @@ async fn download_models(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(PipelineState::default())
         // ウィンドウを閉じるときに実行中の子プロセスを止める（取り残し防止）。
         .on_window_event(|window, event| {

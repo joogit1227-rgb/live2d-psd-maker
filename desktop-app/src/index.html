@@ -29,6 +29,21 @@
         <pre id="result"></pre>
       </section>
 
+      <section class="convert">
+        <h2>画像を読み込んで変換</h2>
+        <p class="hint">
+          キャラクター画像（PNG / JPEG / WebP）を選ぶと、レイヤー分離（目安 30分・GPU）を
+          実行して Live2D 用の PSD を作ります。変換中はキャンセルできます。
+        </p>
+        <div class="actions">
+          <button id="btn-open-image" type="button">画像を選ぶ</button>
+          <button id="btn-convert" type="button" disabled>変換を開始</button>
+          <button id="btn-cancel-convert" type="button" disabled>キャンセル</button>
+        </div>
+        <p id="convert-status" class="status">画像を選んでください</p>
+        <p id="convert-image" class="hint"></p>
+      </section>
+
       <section class="setup">
         <h2>環境の状態</h2>
         <ul class="setup-list">

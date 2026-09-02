@@ -3,6 +3,20 @@
 // シナリオ: 起動時の自己診断 / サンプルPSD生成（ステージ表示付き）
 import { $, browser, expect } from "@wdio/globals";
 
+// withGlobalTauri で注入される window.__TAURI__ の最小限の型宣言（テストから invoke を直接呼ぶため）。
+declare global {
+  interface Window {
+    __TAURI__?: {
+      core: {
+        invoke: (
+          command: string,
+          args?: Record<string, unknown>,
+        ) => Promise<unknown>;
+      };
+    };
+  }
+}
+
 describe("Still2Rig PSD デスクトップアプリ（E2E）", () => {
   it("起動時に自己診断が自動実行され、成功を表示する", async () => {
     const status = await $("#status");
@@ -87,10 +101,12 @@ describe("Still2Rig PSD デスクトップアプリ（E2E）", () => {
     // run_cli は「CLI プロセス」を実行して CliOutput（exit_code / stdout / stderr）を返す。
     // 不明なジョブでは exit_code=1 で、stderr に "Unknown job" が含まれるはず。
     const output = (await browser.executeAsync((done) => {
-      window.__TAURI__.core
+      window.__TAURI__?.core
         .invoke("run_cli", { args: ["finalize", "missing-job-e2e"] })
-        .then((result) => done(result))
-        .catch((error) => done({ invokeError: String(error) }));
+        .then((result: unknown) =>
+          done(result as { exit_code: number; stdout: string; stderr: string }),
+        )
+        .catch((error: unknown) => done({ invokeError: String(error) }));
     })) as { exit_code?: number; stdout?: string; stderr?: string; invokeError?: string };
     const text = JSON.stringify(output).toLowerCase();
     expect(text).toContain("unknown job");
