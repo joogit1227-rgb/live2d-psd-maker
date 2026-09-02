@@ -113,14 +113,33 @@ function composite(layers, width, height) {
   return result;
 }
 
-export function buildPsd({ layerDir, output, reportFile, previewPlaceholders = false }) {
-  const map = loadLayerMap();
-  const orderedTargets = [];
+export function buildPsd({ layerDir, output, reportFile, previewPlaceholders = false, contract = loadLayerMap(), edits = null }) {
+  const map = contract;
+  const sourceCandidates = (entry) => (Array.isArray(entry.sources) ? entry.sources : [entry.source]);
+  const resolveOrderedTargets = () => {
+    if (!edits?.order?.length) {
+      const targets = [];
+      for (const entry of map.layers) if (!targets.includes(entry.target)) targets.push(entry.target);
+      return targets;
+    }
+    // edits.order は target 名の配列（WebUI の layers/order API と同じ規約）。
+    const known = new Set(map.layers.map((entry) => entry.target));
+    const ordered = [];
+    for (const target of edits.order) {
+      if (known.has(target) && !ordered.includes(target)) ordered.push(target);
+    }
+    for (const entry of map.layers) if (!ordered.includes(entry.target)) ordered.push(entry.target);
+    return ordered;
+  };
+  const orderedTargets = resolveOrderedTargets();
   const selected = new Map();
   for (const entry of map.layers) {
     if (!orderedTargets.includes(entry.target)) orderedTargets.push(entry.target);
-    const source = path.join(layerDir, entry.source);
-    if (!fs.existsSync(source)) continue;
+    const visible = edits?.visibility?.[entry.target] ?? true;
+    if (!visible) continue;
+    const candidates = sourceCandidates(entry).map((name) => path.join(layerDir, name));
+    const source = candidates.find((file) => fs.existsSync(file));
+    if (!source) continue;
     if (!selected.has(entry.target) || entry.override) selected.set(entry.target, { ...entry, source });
   }
   const placeholders = [];
@@ -184,4 +203,91 @@ export function inspectPsd(file) {
     height: psd.height,
     layers: (psd.children || []).map((layer) => ({ name: layer.name, imageData: layer.imageData })),
   };
+}
+
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n += 1) {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(buffer) {
+  let crc = 0xffffffff;
+  for (const byte of buffer) crc = CRC_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type, payload) {
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(payload.length, 0);
+  const name = Buffer.from(type, 'ascii');
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(Buffer.concat([name, payload])), 0);
+  return Buffer.concat([length, name, payload, crc]);
+}
+
+export function writePngRgba(file, image) {
+  const { width, height, data } = image;
+  const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 6; // color type RGBA
+  const stride = width * 4;
+  const raw = Buffer.alloc(height * (1 + stride));
+  for (let y = 0; y < height; y += 1) {
+    const row = y * (1 + stride);
+    raw[row] = 0; // filter: none
+    for (let x = 0; x < stride; x += 1) raw[row + 1 + x] = data[y * stride + x];
+  }
+  const idat = zlib.deflateSync(raw, { level: 9 });
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, Buffer.concat([
+    signature,
+    pngChunk('IHDR', ihdr),
+    pngChunk('IDAT', idat),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ]));
+}
+
+export function splitImageLeftRight(image, alphaThreshold = 16) {
+  const { width, height, data } = image;
+  let sx = 0;
+  let weight = 0;
+  let pixels = 0;
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const alpha = data[(y * width + x) * 4 + 3];
+      if (alpha <= alphaThreshold) continue;
+      sx += x * alpha;
+      weight += alpha;
+      pixels += 1;
+    }
+  }
+  if (!weight) return null;
+  const splitX = sx / weight;
+  const left = imageData(width, height);
+  const right = imageData(width, height);
+  let leftPixels = 0;
+  let rightPixels = 0;
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const index = (y * width + x) * 4;
+      const alpha = data[index + 3];
+      if (alpha <= alphaThreshold) continue;
+      const target = x <= splitX ? left : right;
+      const targetData = x <= splitX ? left.data : right.data;
+      targetData[index] = data[index];
+      targetData[index + 1] = data[index + 1];
+      targetData[index + 2] = data[index + 2];
+      targetData[index + 3] = alpha;
+      if (x <= splitX) leftPixels += 1; else rightPixels += 1;
+    }
+  }
+  return { left, right, splitX: Number(splitX.toFixed(2)), leftPixels, rightPixels, totalPixels: pixels };
 }

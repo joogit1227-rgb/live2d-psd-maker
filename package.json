@@ -1,7 +1,7 @@
 {
   "name": "still2rig-psd",
   "version": "0.1.0",
-  "description": "Codex-guided Google Colab workflow for turning a static anime image into a QA-gated rig-ready PSD.",
+  "description": "Codex-guided local pipeline for turning a static anime image into a QA-gated rig-ready PSD using the See-through decomposition.",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -29,7 +29,7 @@
     "psd",
     "rigging",
     "codex",
-    "google-colab",
-    "mcp"
+    "see-through",
+    "local"
   ]
 }

@@ -5,6 +5,7 @@ import {
   type Anime25MotionTuning,
   type Anime25RigAvatar,
 } from './rig/anime25Renderer';
+import { initLayerEditor } from './layerEditor';
 import {
   createDefaultPsdMotionProfile,
   DEFAULT_PSD_MOTION_PARAMETERS,
@@ -908,6 +909,7 @@ function installEventListeners(): void {
 
 async function run(): Promise<void> {
   installEventListeners();
+  initLayerEditor();
   const params = new URLSearchParams(window.location.search);
   const psdUrl = params.get('psd');
   await refreshGeneratedPsdList(!psdUrl && params.get('autoload') !== '0');

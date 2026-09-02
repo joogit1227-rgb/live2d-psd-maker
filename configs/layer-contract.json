@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "description": "Live2D Cubism レイヤー契約（移行中）。source は See-through の出力レイヤー名。LR分割候補（-l/-r サフィックス）があれば優先し、無ければ単一レイヤーを使う。Anime2.5 互換の configs/layer-map.json は比較・互換確認用に残す。",
+  "layers": [
+    { "target": "BackHair", "sources": ["back hair.png"], "required": false },
+    { "target": "Bottomwear", "sources": ["bottomwear.png"], "required": false },
+    { "target": "ArmL", "sources": ["handwear-l.png", "handwear.png"], "required": false },
+    { "target": "ArmR", "sources": ["handwear-r.png", "handwear.png"], "required": false },
+    { "target": "Topwear", "sources": ["topwear.png"], "required": false },
+    { "target": "Neck", "sources": ["neck.png"], "required": false },
+    { "target": "EarL", "sources": ["ears-l.png", "ears.png"], "required": false },
+    { "target": "EarR", "sources": ["ears-r.png", "ears.png"], "required": false },
+    { "target": "Face", "sources": ["face.png"], "required": true },
+    { "target": "EyeWhiteL", "sources": ["eyewhite-l.png", "eyewhite.png"], "required": true },
+    { "target": "EyeWhiteR", "sources": ["eyewhite-r.png", "eyewhite.png"], "required": true },
+    { "target": "EyeL", "sources": ["irides-l.png", "irides.png"], "required": true },
+    { "target": "EyeR", "sources": ["irides-r.png", "irides.png"], "required": true },
+    { "target": "EyelashL", "sources": ["eyelash-l.png", "eyelash.png"], "required": false },
+    { "target": "EyelashR", "sources": ["eyelash-r.png", "eyelash.png"], "required": false },
+    { "target": "EyebrowL", "sources": ["eyebrow-l.png", "eyebrow.png"], "required": false },
+    { "target": "EyebrowR", "sources": ["eyebrow-r.png", "eyebrow.png"], "required": false },
+    { "target": "Nose", "sources": ["nose.png"], "required": false },
+    { "target": "Mouth", "sources": ["mouth.png"], "required": true },
+    { "target": "FrontHair", "sources": ["front hair.png"], "required": false },
+    { "target": "Headwear", "sources": ["headwear.png"], "required": false }
+  ]
+}

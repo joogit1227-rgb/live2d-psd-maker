@@ -1,7 +1,10 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
 import { defineConfig } from 'vite';
+import { buildPsd } from '../src/psd.mjs';
+import { loadLayerContract, loadLayerMap, writeJson } from '../src/utils.mjs';
 
 const repositoryRoot = path.resolve(import.meta.dirname, '..');
 const configuredJobsRoot = process.env.STILL2RIG_PSD_JOBS_ROOT;
@@ -86,13 +89,189 @@ function generatedPsdMiddleware(request, response, next) {
   fs.createReadStream(item.file).pipe(response);
 }
 
+function assertJobSegment(value) {
+  if (!/^[a-z0-9][a-z0-9._-]{0,79}$/.test(value)) throw new Error('Invalid job id');
+  return value;
+}
+
+function jobRootFor(jobId) {
+  const safe = assertJobSegment(jobId);
+  const resolved = path.resolve(jobsRoot, safe);
+  if (path.dirname(resolved) !== path.resolve(jobsRoot)) throw new Error('Job path escaped the state directory');
+  if (!fs.existsSync(path.join(resolved, 'job.json'))) throw new Error(`Unknown job: ${jobId}`);
+  return resolved;
+}
+
+function readLayerEdits(jobRoot) {
+  const parsed = readJson(path.join(jobRoot, 'processed', 'layer-edits.json'));
+  return parsed && parsed.schemaVersion === 1
+    ? { schemaVersion: 1, visibility: parsed.visibility ?? {}, order: Array.isArray(parsed.order) ? parsed.order : [] }
+    : { schemaVersion: 1, visibility: {}, order: [] };
+}
+
+function writeLayerEdits(jobRoot, edits) {
+  writeJson(path.join(jobRoot, 'processed', 'layer-edits.json'), edits);
+}
+
+function resolveContract(jobRoot) {
+  const manifest = readJson(path.join(jobRoot, 'job.json'));
+  return manifest?.result?.contract === 'live2d' ? loadLayerContract() : loadLayerMap();
+}
+
+function sourceCandidates(entry) {
+  return Array.isArray(entry.sources) ? entry.sources : [entry.source];
+}
+
+function listLayers(jobRoot) {
+  const manifest = readJson(path.join(jobRoot, 'job.json')) ?? {};
+  const contract = resolveContract(jobRoot);
+  const edits = readLayerEdits(jobRoot);
+  const layerDir = path.join(jobRoot, 'processed', 'layers');
+  const order = edits.order.length
+    ? edits.order
+    : [...new Set(contract.layers.map((entry) => entry.target))];
+  const layers = [];
+  for (const target of order) {
+    const entry = contract.layers.find((candidate) => candidate.target === target);
+    if (!entry) continue;
+    const source = sourceCandidates(entry).find((name) => fs.existsSync(path.join(layerDir, name)));
+    if (!source) continue;
+    layers.push({ target, source, visible: edits.visibility?.[target] ?? true });
+  }
+  return {
+    schemaVersion: 1,
+    contractName: manifest?.result?.contract ?? 'anime25',
+    required: [...new Set(contract.layers.filter((entry) => entry.required).map((entry) => entry.target))],
+    layers,
+  };
+}
+
+function rebuildPsd(jobRoot, jobId) {
+  const contract = resolveContract(jobRoot);
+  const edits = readLayerEdits(jobRoot);
+  const layerDir = path.join(jobRoot, 'processed', 'layers');
+  const output = path.join(jobRoot, 'output', `${jobId}.psd`);
+  const reportFile = path.join(jobRoot, 'reports', 'psd-build.json');
+  const build = buildPsd({ layerDir, output, reportFile, contract, edits });
+  return {
+    psd: output,
+    bytes: fs.statSync(output).size,
+    sha256: crypto.createHash('sha256').update(fs.readFileSync(output)).digest('hex'),
+    layerOrder: build.layerOrder,
+    productionReady: build.productionReady,
+  };
+}
+
+function readRequestBody(request) {
+  return new Promise((resolve) => {
+    const chunks = [];
+    request.on('data', (chunk) => chunks.push(chunk));
+    request.on('end', () => {
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'));
+      } catch {
+        resolve(null);
+      }
+    });
+  });
+}
+
+function layersEditorMiddleware(request, response, next) {
+  const requestUrl = new URL(request.url ?? '/', 'http://127.0.0.1');
+  const parts = requestUrl.pathname.split('/').filter(Boolean);
+
+  if (request.method === 'GET' && parts[0] === 'api' && parts[1] === 'jobs' && parts.length === 2) {
+    const items = listGeneratedPsds().map(({ file: _file, ...item }) => item);
+    sendJson(response, { items });
+    return;
+  }
+  if (parts.length < 4 || parts[0] !== 'api' || parts[1] !== 'jobs') return next();
+  const jobId = parts[2];
+  let jobRoot;
+  try {
+    jobRoot = jobRootFor(jobId);
+  } catch (error) {
+    response.statusCode = 404;
+    response.end(error instanceof Error ? error.message : 'Job not found');
+    return;
+  }
+
+  const resource = parts.slice(3).join('/');
+  if (request.method === 'GET' && resource === 'layers') {
+    sendJson(response, listLayers(jobRoot));
+    return;
+  }
+  if (request.method === 'GET' && resource === 'source') {
+    const inputRoot = path.join(jobRoot, 'input');
+    const source = fs.readdirSync(inputRoot).find((name) => /^source\.(png|jpe?g|webp)$/i.test(name));
+    if (!source) {
+      response.statusCode = 404;
+      response.end('Source image not found');
+      return;
+    }
+    const file = path.join(inputRoot, source);
+    response.statusCode = 200;
+    response.setHeader('Content-Type', /\.png$/i.test(source) ? 'image/png' : /\.jpe?g$/i.test(source) ? 'image/jpeg' : 'image/webp');
+    response.setHeader('Cache-Control', 'no-store');
+    fs.createReadStream(file).pipe(response);
+    return;
+  }
+  if (request.method === 'POST' && resource === 'layers/visibility') {
+    void readRequestBody(request).then((body) => {
+      try {
+        if (!body || typeof body.target !== 'string' || typeof body.visible !== 'boolean') {
+          throw new Error('Expected { target, visible }');
+        }
+        const edits = readLayerEdits(jobRoot);
+        edits.visibility = { ...edits.visibility, [body.target]: body.visible };
+        writeLayerEdits(jobRoot, edits);
+        sendJson(response, listLayers(jobRoot));
+      } catch (error) {
+        response.statusCode = 400;
+        response.end(error instanceof Error ? error.message : 'Bad request');
+      }
+    });
+    return;
+  }
+  if (request.method === 'POST' && resource === 'layers/order') {
+    void readRequestBody(request).then((body) => {
+      try {
+        if (!body || !Array.isArray(body.order)) throw new Error('Expected { order: string[] }');
+        const contract = resolveContract(jobRoot);
+        const known = new Set(contract.layers.map((entry) => entry.target));
+        if (!body.order.every((target) => known.has(target))) throw new Error('Order contains an unknown target layer');
+        const edits = readLayerEdits(jobRoot);
+        edits.order = body.order;
+        writeLayerEdits(jobRoot, edits);
+        sendJson(response, listLayers(jobRoot));
+      } catch (error) {
+        response.statusCode = 400;
+        response.end(error instanceof Error ? error.message : 'Bad request');
+      }
+    });
+    return;
+  }
+  if (request.method === 'POST' && resource === 'rebuild') {
+    try {
+      sendJson(response, rebuildPsd(jobRoot, jobId));
+    } catch (error) {
+      response.statusCode = 400;
+      response.end(error instanceof Error ? error.message : 'Rebuild failed');
+    }
+    return;
+  }
+  return next();
+}
+
 function generatedPsdPlugin() {
   return {
     name: 'still2rig-generated-psds',
     configureServer(server) {
+      server.middlewares.use(layersEditorMiddleware);
       server.middlewares.use(generatedPsdMiddleware);
     },
     configurePreviewServer(server) {
+      server.middlewares.use(layersEditorMiddleware);
       server.middlewares.use(generatedPsdMiddleware);
     },
   };

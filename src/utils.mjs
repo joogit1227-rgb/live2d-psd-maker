@@ -62,6 +62,10 @@ export function loadLayerMap() {
   return readJson(path.join(PROJECT_ROOT, 'configs', 'layer-map.json'));
 }
 
+export function loadLayerContract() {
+  return readJson(path.join(PROJECT_ROOT, 'configs', 'layer-contract.json'));
+}
+
 export function timestampId() {
   return new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'z').replace('T', '-');
 }
@@ -76,7 +80,7 @@ export function parseOptions(argv) {
       continue;
     }
     const key = token.slice(2);
-    if (['preview-placeholders', 'json'].includes(key)) {
+    if (['preview-placeholders', 'json', 'adopt', 'reject'].includes(key)) {
       options[key] = true;
       continue;
     }

@@ -82,7 +82,7 @@ test('labels expression placeholders as preview-only', () => {
   assert.equal(result.qa.productionReady, false);
 });
 
-test('runs prepare, verified import, and finalize through the public CLI', () => {
+test('runs prepare, local result, and finalize through the public CLI', () => {
   const fixtureRoot = tempRoot('e2e-fixture');
   const layerDir = fixture(fixtureRoot);
   const jobId = `e2e-${process.pid}-${Date.now()}`;
@@ -90,20 +90,22 @@ test('runs prepare, verified import, and finalize through the public CLI', () =>
   const manifest = prepareJob(source, jobId);
   const jobDir = path.join(STATE_ROOT, 'jobs', jobId);
   roots.push(jobDir);
-  const archive = path.join(fixtureRoot, `${jobId}.zip`);
-  const packed = spawnSync(pythonCommand(), [
-    path.join(PROJECT_ROOT, 'test', 'make_result_bundle.py'),
-    '--layers', layerDir,
-    '--archive', archive,
-    '--input-sha256', manifest.input.sha256,
-    '--job', jobId,
-  ], { encoding: 'utf8' });
-  assert.equal(packed.status, 0, packed.stderr);
-  const imported = spawnSync('node', [path.join(PROJECT_ROOT, 'bin', 'still2rig-psd.mjs'), 'import', jobId, archive], {
-    cwd: PROJECT_ROOT,
-    encoding: 'utf8',
-  });
-  assert.equal(imported.status, 0, imported.stderr);
+  // ローカルSee-throughの生出力（raw/imported）を模して直接構築する。
+  // import コマンドはフェーズ2で廃止したため、run --backend local 相当の配置を再現する。
+  const importedRoot = path.join(jobDir, 'raw', 'imported');
+  const layerOutput = path.join(importedRoot, 'layerdiff_output', 'fixture');
+  fs.mkdirSync(layerOutput, { recursive: true });
+  for (const file of fs.readdirSync(layerDir)) {
+    fs.copyFileSync(path.join(layerDir, file), path.join(layerOutput, file));
+  }
+  fs.writeFileSync(path.join(importedRoot, 'run-manifest.json'), JSON.stringify({
+    schemaVersion: 1,
+    producer: 'Still2Rig PSD test fixture',
+    jobId,
+    input: { file: 'source.png', sha256: manifest.input.sha256 },
+    seeThrough: { revision: manifest.inference.revision },
+    artifacts: [],
+  }, null, 2) + '\n');
   const overrideDir = path.join(fixtureRoot, 'layer-overrides');
   fs.mkdirSync(overrideDir);
   fs.copyFileSync(path.join(layerDir, 'topwear.png'), path.join(overrideDir, 'topwear.png'));
@@ -139,4 +141,129 @@ test('runs prepare, verified import, and finalize through the public CLI', () =>
   assert.equal(repairedJob.result.repairs.length, 1);
   assert.ok(fs.existsSync(path.join(PROJECT_ROOT, repairedJob.result.repairs[0].before.psd)));
   assert.ok(fs.existsSync(path.join(PROJECT_ROOT, repairedJob.result.psd)));
+});
+
+test('finalizes from a PNG layer directory (--from-layers)', () => {
+  const fixtureRoot = tempRoot('from-layers');
+  const layerDir = fixture(fixtureRoot);
+  const jobId = `from-layers-${process.pid}-${Date.now()}`;
+  const source = path.join(layerDir, 'face.png');
+  prepareJob(source, jobId);
+  const jobDir = path.join(STATE_ROOT, 'jobs', jobId);
+  roots.push(jobDir);
+  const finalized = spawnSync('node', [
+    path.join(PROJECT_ROOT, 'bin', 'still2rig-psd.mjs'),
+    'finalize', jobId,
+    '--from-layers', layerDir,
+  ], { cwd: PROJECT_ROOT, encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 });
+  assert.equal(finalized.status, 0, finalized.stderr);
+  const job = JSON.parse(fs.readFileSync(path.join(jobDir, 'job.json'), 'utf8'));
+  assert.equal(job.state, 'production-structure-ready', JSON.stringify(job.result, null, 2));
+  assert.equal(job.result.productionReady, true);
+  const manifestFile = path.join(jobDir, 'processed', 'layers.json');
+  assert.ok(fs.existsSync(manifestFile));
+  const layers = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+  assert.equal(layers.source, 'png-layers');
+  assert.ok(layers.layers.some((entry) => entry.name === 'face.png'));
+});
+
+test('finalizes with the Live2D contract (--contract live2d)', () => {
+  const fixtureRoot = tempRoot('live2d');
+  const layerDir = fixture(fixtureRoot);
+  const jobId = `live2d-${process.pid}-${Date.now()}`;
+  prepareJob(path.join(layerDir, 'face.png'), jobId);
+  const jobDir = path.join(STATE_ROOT, 'jobs', jobId);
+  roots.push(jobDir);
+  const finalized = spawnSync('node', [
+    path.join(PROJECT_ROOT, 'bin', 'still2rig-psd.mjs'),
+    'finalize', jobId,
+    '--from-layers', layerDir,
+    '--contract', 'live2d',
+  ], { cwd: PROJECT_ROOT, encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 });
+  assert.equal(finalized.status, 0, finalized.stderr);
+  const job = JSON.parse(fs.readFileSync(path.join(jobDir, 'job.json'), 'utf8'));
+  assert.equal(job.result.contract, 'live2d');
+  assert.equal(job.state, 'production-structure-ready', JSON.stringify(job.result, null, 2));
+  assert.equal(job.result.productionReady, true);
+  const qa = JSON.parse(fs.readFileSync(path.join(jobDir, 'reports', 'qa-report.json'), 'utf8'));
+  assert.equal(qa.contract, 'live2d');
+  assert.equal(qa.checks.bodyBehindFace, true);
+  assert.equal(qa.checks.facePartsInFront, true);
+  assert.equal(qa.registration, null);
+});
+
+test('split-lr generates, adopts, and rejects a left/right split candidate', () => {
+  const fixtureRoot = tempRoot('split-lr');
+  const layerDir = fixture(fixtureRoot);
+  const jobId = `split-lr-${process.pid}-${Date.now()}`;
+  prepareJob(path.join(layerDir, 'face.png'), jobId);
+  const jobDir = path.join(STATE_ROOT, 'jobs', jobId);
+  roots.push(jobDir);
+  const finalized = spawnSync('node', [
+    path.join(PROJECT_ROOT, 'bin', 'still2rig-psd.mjs'),
+    'finalize', jobId,
+    '--from-layers', layerDir,
+  ], { cwd: PROJECT_ROOT, encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 });
+  assert.equal(finalized.status, 0, finalized.stderr);
+
+  const split = spawnSync('node', [
+    path.join(PROJECT_ROOT, 'bin', 'still2rig-psd.mjs'),
+    'split-lr', jobId,
+    '--layer', 'eyewhite.png',
+  ], { cwd: PROJECT_ROOT, encoding: 'utf8' });
+  assert.equal(split.status, 0, split.stderr);
+  const candidate = JSON.parse(split.stdout);
+  assert.equal(candidate.action, 'candidate');
+  assert.ok(fs.existsSync(path.join(jobDir, 'processed', 'layer-splits', 'eyewhite-l.png')));
+  assert.ok(fs.existsSync(path.join(jobDir, 'processed', 'layer-splits', 'eyewhite-r.png')));
+
+  const adopt = spawnSync('node', [
+    path.join(PROJECT_ROOT, 'bin', 'still2rig-psd.mjs'),
+    'split-lr', jobId,
+    '--layer', 'eyewhite.png',
+    '--adopt',
+  ], { cwd: PROJECT_ROOT, encoding: 'utf8' });
+  assert.equal(adopt.status, 0, adopt.stderr);
+  assert.ok(fs.existsSync(path.join(jobDir, 'processed', 'layers', 'eyewhite-l.png')));
+  assert.ok(fs.existsSync(path.join(jobDir, 'processed', 'layers', 'eyewhite-r.png')));
+  assert.ok(fs.existsSync(path.join(jobDir, 'processed', 'layers', 'eyewhite.png')));
+
+  const reject = spawnSync('node', [
+    path.join(PROJECT_ROOT, 'bin', 'still2rig-psd.mjs'),
+    'split-lr', jobId,
+    '--layer', 'eyewhite.png',
+    '--reject',
+  ], { cwd: PROJECT_ROOT, encoding: 'utf8' });
+  assert.equal(reject.status, 0, reject.stderr);
+  assert.equal(fs.existsSync(path.join(jobDir, 'processed', 'layers', 'eyewhite-l.png')), false);
+  assert.equal(fs.existsSync(path.join(jobDir, 'processed', 'layers', 'eyewhite-r.png')), false);
+  assert.ok(fs.existsSync(path.join(jobDir, 'processed', 'layers', 'eyewhite.png')));
+});
+
+test('finalizes from an existing PSD (--from-psd)', () => {
+  const fixtureRoot = tempRoot('from-psd');
+  const layerDir = fixture(fixtureRoot);
+  const jobId = `from-psd-${process.pid}-${Date.now()}`;
+  const source = path.join(layerDir, 'face.png');
+  prepareJob(source, jobId);
+  const jobDir = path.join(STATE_ROOT, 'jobs', jobId);
+  roots.push(jobDir);
+  const psdFile = path.join(fixtureRoot, 'input.psd');
+  const buildReportFile = path.join(fixtureRoot, 'build.json');
+  buildPsd({ layerDir, output: psdFile, reportFile: buildReportFile });
+  const finalized = spawnSync('node', [
+    path.join(PROJECT_ROOT, 'bin', 'still2rig-psd.mjs'),
+    'finalize', jobId,
+    '--from-psd', psdFile,
+    '--contract', 'anime25',
+  ], { cwd: PROJECT_ROOT, encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 });
+  assert.equal(finalized.status, 0, finalized.stderr);
+  const job = JSON.parse(fs.readFileSync(path.join(jobDir, 'job.json'), 'utf8'));
+  assert.equal(job.result.contract, 'anime25');
+  assert.equal(job.state, 'production-structure-ready', JSON.stringify(job.result, null, 2));
+  assert.equal(job.result.productionReady, true);
+  const manifestFile = path.join(jobDir, 'processed', 'layers.json');
+  assert.ok(fs.existsSync(manifestFile));
+  const layers = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+  assert.equal(layers.source, 'psd');
 });

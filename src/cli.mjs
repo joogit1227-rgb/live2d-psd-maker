@@ -1,15 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { buildPsd } from './psd.mjs';
-import { colabBridgePaths, colabConnectionInfo } from './colab.mjs';
+import { buildPsd, readPngRgba, splitImageLeftRight, writePngRgba } from './psd.mjs';
 import { listJobs, loadJob, prepareJob, updateJob } from './job.mjs';
 import { runQa } from './qa.mjs';
 import { INFERENCE_BACKENDS, resolveInferenceBackend } from './inference.mjs';
+import { localEnvironment, localEnvironmentCheck, runLocalInference } from './local.mjs';
 import {
   PROJECT_ROOT,
-  jobRoot,
   loadDefaults,
+  loadLayerContract,
   loadLayerMap,
   parseOptions,
   relativeProjectPath,
@@ -23,12 +23,10 @@ function usage() {
 Usage:
   still2rig-psd doctor [--json]
   still2rig-psd prepare IMAGE [--name JOB]
-  still2rig-psd colab-url [--json]
-  still2rig-psd cell JOB CELL_FILE
-  still2rig-psd run JOB [--backend colab|local]
-  still2rig-psd import JOB RESULT.zip
-  still2rig-psd finalize JOB [--expressions DIR] [--layer-overrides DIR] [--preview-placeholders]
-  still2rig-psd repair JOB [--expressions DIR] [--layer-overrides DIR] [--preview-placeholders]
+  still2rig-psd run JOB [--backend local]
+  still2rig-psd finalize JOB [--from-psd FILE | --from-layers DIR] [--contract anime25|live2d] [--expressions DIR] [--layer-overrides DIR] [--preview-placeholders]
+  still2rig-psd repair JOB [--from-psd FILE | --from-layers DIR] [--contract anime25|live2d] [--expressions DIR] [--layer-overrides DIR] [--preview-placeholders]
+  still2rig-psd split-lr JOB --layer NAME.png [--adopt|--reject]
   still2rig-psd status [JOB] [--json]
   still2rig-psd self-test
 
@@ -43,44 +41,9 @@ function commandResult(command, args) {
   };
 }
 
-function colabBridgeCheck() {
-  const { tokenFile, stateFile } = colabBridgePaths();
-  if (!fs.existsSync(stateFile)) {
-    return {
-      ok: true,
-      status: 'not-running',
-      port: null,
-      browserConnected: false,
-      note: 'The project bridge starts when Codex loads the trusted project configuration.',
-    };
-  }
-  const result = spawnSync('colab-mcp-go', [
-    'doctor', '--host', 'localhost', '--port', '0', '--token-file', tokenFile, '--json',
-  ], { encoding: 'utf8' });
-  let report;
-  try {
-    report = JSON.parse(result.stdout || '{}');
-  } catch {
-    return {
-      ok: false,
-      status: 'invalid-doctor-output',
-      port: null,
-      browserConnected: false,
-    };
-  }
-  return {
-    ok: result.status === 0 && report.status === 'ok',
-    status: report.status || 'unknown',
-    diagnosisCode: report.diagnosis_code || null,
-    port: report.port?.number || null,
-    listening: Boolean(report.port?.listening),
-    browserConnected: Boolean(report.state?.data?.ws_connected),
-  };
-}
-
 const PYTHON_COMMAND = process.platform === 'win32' ? 'python' : 'python3';
 
-const OPTIONAL_DOCTOR_CHECKS = new Set(['colabMcpGo', 'colabBridge']);
+const OPTIONAL_DOCTOR_CHECKS = new Set(['localSeeThrough']);
 
 function doctor() {
   const [nodeMajor, nodeMinor] = process.versions.node.split('.').map(Number);
@@ -91,9 +54,7 @@ function doctor() {
     },
     python: commandResult(PYTHON_COMMAND, ['--version']),
     pillow: commandResult(PYTHON_COMMAND, ['-c', 'import PIL; print(PIL.__version__)']),
-    colabMcpGo: commandResult('colab-mcp-go', ['--version']),
-    colabBridge: colabBridgeCheck(),
-    projectConfig: { ok: fs.existsSync(path.join(PROJECT_ROOT, '.codex', 'config.toml')), version: null },
+    localSeeThrough: localEnvironmentCheck(),
   };
   const optionalFailures = Object.entries(checks)
     .filter(([name, check]) => OPTIONAL_DOCTOR_CHECKS.has(name) && !check.ok)
@@ -104,12 +65,9 @@ function doctor() {
   const fixes = [
     `Install local Python dependency: ${PYTHON_COMMAND} -m pip install -r requirements-local.txt`,
   ];
-  if (optionalFailures.length) {
-    fixes.push(
-      'Colab MCP Go is optional for the local execution path. Only the Colab backend needs it: go install github.com/shinshin86/colab-mcp-go/cmd/colab-mcp-go@v0.0.0-20260824110853-5c9e997958bf',
-    );
+  if (optionalFailures.includes('localSeeThrough')) {
+    fixes.push('The local See-through backend needs the pinned repository and venv under .still2rig-psd/ (see 実装フェーズ.md フェーズ1).');
   }
-  fixes.push('Trust this project and restart Codex so .codex/config.toml is loaded.');
   return {
     ok: requiredPass,
     checks,
@@ -119,8 +77,9 @@ function doctor() {
   };
 }
 
-function runPython(script, args) {
-  const result = spawnSync(PYTHON_COMMAND, [path.join(PROJECT_ROOT, 'scripts', script), ...args], {
+function runPython(script, args, pythonOverride) {
+  const command = pythonOverride || PYTHON_COMMAND;
+  const result = spawnSync(command, [path.join(PROJECT_ROOT, 'scripts', script), ...args], {
     cwd: PROJECT_ROOT,
     encoding: 'utf8',
     maxBuffer: 20 * 1024 * 1024,
@@ -129,58 +88,46 @@ function runPython(script, args) {
   return (result.stdout || '').trim();
 }
 
-function importBundle(jobId, archiveValue) {
+function runInference(jobId, options) {
   const { root, manifest } = loadJob(jobId);
-  if (!archiveValue) throw new Error('Usage: still2rig-psd import JOB RESULT.zip');
-  const archive = path.resolve(archiveValue);
-  if (!fs.statSync(archive).isFile()) throw new Error('Result archive is not a file.');
-  const destination = path.join(root, 'raw', 'imported');
-  const output = runPython('import_colab_bundle.py', [
-    '--archive', archive,
-    '--destination', destination,
-    '--expected-input-sha256', manifest.input.sha256,
-  ]);
-  const result = JSON.parse(output.split('\n').at(-1));
+  resolveInferenceBackend(options.backend ?? manifest.inferenceBackend);
+  const result = runLocalInference({ jobId, root, manifest });
   updateJob(jobId, (job) => ({
     ...job,
     state: 'imported',
     result: {
-      archiveName: path.basename(archive),
-      archiveSha256: result.archiveSha256,
-      runManifest: relativeProjectPath(path.join(destination, 'run-manifest.json')),
+      ...job.result,
+      backend: 'local',
+      runManifest: result.runManifest,
     },
   }));
   return result;
 }
 
-function runInference(jobId, options) {
-  const { manifest } = loadJob(jobId);
-  const backend = resolveInferenceBackend(options.backend ?? manifest.inferenceBackend);
-  if (backend === 'local') {
-    return {
-      jobId,
-      backend,
-      stage: 'not-implemented',
-      message: 'ローカル分離（Local See-through）はフェーズ1で実装されます。',
-    };
-  }
-  return {
-    jobId,
-    backend,
-    stage: 'colab',
-    message: 'Colab経路を使用します。`colab-url`で接続URLを取得し、生成済みセルを順に実行してください。',
-    cells: ['01-upload.py', '02-setup.py', '03-run.py', '04-download.py'],
-  };
-}
-
 function assembleArtifacts({ jobId, root, options, outputPsd, layerDir, reportsRoot }) {
-  const imported = path.join(root, 'raw', 'imported');
-  if (!fs.existsSync(path.join(imported, 'run-manifest.json'))) throw new Error('Import a verified Colab bundle before finalizing.');
+  const defaults = loadDefaults();
   const inspectionReport = path.join(reportsRoot, 'layer-inspection.json');
   const contactSheet = path.join(reportsRoot, 'layer-contact-sheet.jpg');
-  const defaults = loadDefaults();
+
+  let inputType = 'see-through';
+  let inputPath;
+  if (options['from-psd']) {
+    inputType = 'psd';
+    inputPath = path.resolve(options['from-psd']);
+  } else if (options['from-layers']) {
+    inputType = 'png';
+    inputPath = path.resolve(options['from-layers']);
+  } else {
+    const imported = path.join(root, 'raw', 'imported');
+    if (!fs.existsSync(path.join(imported, 'run-manifest.json'))) {
+      throw new Error('Run local See-through, or pass --from-psd FILE / --from-layers DIR as the layer source.');
+    }
+    inputPath = imported;
+  }
+
   const inspectArgs = [
-    '--raw-root', imported,
+    '--input-type', inputType,
+    '--input', inputPath,
     '--output-dir', layerDir,
     '--report', inspectionReport,
     '--contact-sheet', contactSheet,
@@ -190,17 +137,25 @@ function assembleArtifacts({ jobId, root, options, outputPsd, layerDir, reportsR
   ];
   if (options.expressions) inspectArgs.push('--expressions', path.resolve(options.expressions));
   if (options['layer-overrides']) inspectArgs.push('--layer-overrides', path.resolve(options['layer-overrides']));
-  runPython('inspect_layers.py', inspectArgs);
+  // PSD 読み込みには psd-tools が必要なため、project venv の python で実行する。
+  if (inputType === 'psd') {
+    runPython('inspect_layers.py', inspectArgs, localEnvironment().python);
+  } else {
+    runPython('inspect_layers.py', inspectArgs);
+  }
   const buildReportFile = path.join(reportsRoot, 'psd-build.json');
+  // 既定契約は Live2D。Anime2.5 互換は明示的に --contract anime25 で選ぶ。
+  const contract = options['contract'] === 'anime25' ? loadLayerMap() : loadLayerContract();
   const build = buildPsd({
     layerDir,
     output: outputPsd,
     reportFile: buildReportFile,
     previewPlaceholders: Boolean(options['preview-placeholders']),
+    contract,
   });
   const qaReportFile = path.join(reportsRoot, 'qa-report.json');
-  const qa = runQa({ psdFile: outputPsd, layerDir, buildReportFile, reportFile: qaReportFile });
-  return { build, qa, outputPsd, qaReportFile, contactSheet, buildReportFile, inspectionReport };
+  const qa = runQa({ psdFile: outputPsd, layerDir, buildReportFile, reportFile: qaReportFile, contract });
+  return { build, qa, outputPsd, qaReportFile, contactSheet, buildReportFile, inspectionReport, contractName: options['contract'] === 'anime25' ? 'anime25' : 'live2d' };
 }
 
 function finalize(jobId, options) {
@@ -221,6 +176,7 @@ function finalize(jobId, options) {
     state: assembled.qa.productionReady ? 'production-structure-ready' : 'preview-or-repair-required',
     result: {
       ...job.result,
+      contract: assembled.contractName,
       psd: relativeProjectPath(outputPsd),
       psdSha256: sha256File(outputPsd),
       qaReport: relativeProjectPath(assembled.qaReportFile),
@@ -287,6 +243,7 @@ function repair(jobId, options) {
     psdSha256: manifest.result.psdSha256 || sha256File(beforePsd),
   };
   const after = {
+    contract: assembled.contractName,
     psd: relativeProjectPath(currentPsd),
     psdSha256: sha256File(currentPsd),
     qaReport: relativeProjectPath(assembled.qaReportFile),
@@ -306,16 +263,66 @@ function repair(jobId, options) {
   return { jobId, repairId, before, build: assembled.build, qa: assembled.qa, result: after };
 }
 
+function splitLr(jobId, options) {
+  const { root } = loadJob(jobId);
+  if (!options['layer']) throw new Error('Usage: still2rig-psd split-lr JOB --layer NAME.png [--adopt|--reject]');
+  const layerName = options['layer'];
+  const layerDir = path.join(root, 'processed', 'layers');
+  const source = path.join(layerDir, layerName);
+  if (!fs.existsSync(source)) throw new Error(`Layer not found in processed/layers: ${layerName}`);
+  const stem = path.parse(layerName).name;
+  const splitsRoot = path.join(root, 'processed', 'layer-splits');
+  const leftFile = path.join(splitsRoot, `${stem}-l.png`);
+  const rightFile = path.join(splitsRoot, `${stem}-r.png`);
+
+  if (options.reject) {
+    // 候補と、採用済みの分割レイヤー（layers/ の -l/-r）を削除する。元レイヤーは保持。
+    fs.rmSync(leftFile, { force: true });
+    fs.rmSync(rightFile, { force: true });
+    fs.rmSync(path.join(layerDir, `${stem}-l.png`), { force: true });
+    fs.rmSync(path.join(layerDir, `${stem}-r.png`), { force: true });
+    return { jobId, layer: layerName, action: 'rejected' };
+  }
+
+  const image = readPngRgba(source);
+  const split = splitImageLeftRight(image);
+  if (!split) throw new Error(`No visible pixels to split in ${layerName}`);
+  fs.mkdirSync(splitsRoot, { recursive: true });
+  writePngRgba(leftFile, split.left);
+  writePngRgba(rightFile, split.right);
+
+  if (options.adopt) {
+    // 元レイヤーは保持したまま、分割候補を採用レイヤーとして layers/ へ配置する。
+    fs.copyFileSync(leftFile, path.join(layerDir, `${stem}-l.png`));
+    fs.copyFileSync(rightFile, path.join(layerDir, `${stem}-r.png`));
+    return {
+      jobId, layer: layerName, action: 'adopted',
+      splitX: split.splitX, leftPixels: split.leftPixels, rightPixels: split.rightPixels, totalPixels: split.totalPixels,
+    };
+  }
+
+  return {
+    jobId, layer: layerName, action: 'candidate',
+    splitX: split.splitX, leftPixels: split.leftPixels, rightPixels: split.rightPixels, totalPixels: split.totalPixels,
+    left: relativeProjectPath(leftFile), right: relativeProjectPath(rightFile),
+  };
+}
+
 function selfTest() {
-  const map = loadLayerMap();
-  const targets = map.layers.map((entry) => entry.target);
-  const index = (name) => targets.indexOf(name);
+  const anime = loadLayerMap();
+  const live = loadLayerContract();
+  const indexOf = (map) => (name) => map.layers.map((entry) => entry.target).indexOf(name);
+  const ai = indexOf(anime);
+  const li = indexOf(live);
   const checks = {
-    bodyBeforeNeck: index('topwear') < index('neck'),
-    armsBehindTopwear: index('handwear') < index('topwear'),
-    neckBeforeFace: index('neck') < index('face'),
-    faceBeforeEyes: index('face') < index('eyewhite'),
-    expressionsBeforeFrontHair: index('eye_close') < index('front hair'),
+    animeBodyBeforeNeck: ai('topwear') < ai('neck'),
+    animeArmsBehindTopwear: ai('handwear') < ai('topwear'),
+    animeNeckBeforeFace: ai('neck') < ai('face'),
+    animeFaceBeforeEyes: ai('face') < ai('eyewhite'),
+    animeExpressionsBeforeFrontHair: ai('eye_close') < ai('front hair'),
+    liveBodyBeforeFace: ['BackHair', 'Bottomwear', 'Topwear', 'Neck'].every((name) => li(name) < li('Face')),
+    liveFacePartsInFront: ['EyeWhiteL', 'EyeL', 'EyeR', 'Mouth'].every((name) => li('Face') < li(name)),
+    liveFrontHairLast: ['Face', 'Mouth'].every((name) => li(name) < li('FrontHair')),
     pinnedRevision: /^[0-9a-f]{40}$/.test(loadDefaults().seeThrough.revision),
     inferenceBackendConfigured: INFERENCE_BACKENDS.includes(resolveInferenceBackend()),
     privateStateIgnored: fs.readFileSync(path.join(PROJECT_ROOT, '.gitignore'), 'utf8').split(/\r?\n/).includes('.still2rig-psd/'),
@@ -341,23 +348,15 @@ export async function main(argv = process.argv.slice(2)) {
     if (!result.ok) process.exitCode = 1;
   } else if (command === 'prepare') {
     print(prepareJob(positional[0], options.name), true);
-  } else if (command === 'colab-url') {
-    print(colabConnectionInfo(), options.json);
-  } else if (command === 'cell') {
-    const [jobId, cellName] = positional;
-    if (!jobId || !cellName || !/^0[1-4]-(upload|setup|run|download)\.py$/.test(cellName)) throw new Error('Usage: still2rig-psd cell JOB 01-upload.py');
-    const file = path.join(jobRoot(jobId), 'colab', cellName);
-    if (!fs.existsSync(file)) throw new Error(`Unknown cell: ${cellName}`);
-    process.stdout.write(fs.readFileSync(file, 'utf8'));
   } else if (command === 'run') {
-    if (!positional[0]) throw new Error('Usage: still2rig-psd run JOB [--backend colab|local]');
+    if (!positional[0]) throw new Error('Usage: still2rig-psd run JOB [--backend local]');
     print(runInference(positional[0], options), options.json);
-  } else if (command === 'import') {
-    print(importBundle(positional[0], positional[1]), true);
   } else if (command === 'finalize') {
     print(finalize(positional[0], options), true);
   } else if (command === 'repair') {
     print(repair(positional[0], options), true);
+  } else if (command === 'split-lr') {
+    print(splitLr(positional[0], options), options.json);
   } else if (command === 'status') {
     print(positional[0] ? loadJob(positional[0]).manifest : listJobs(), options.json);
   } else if (command === 'self-test') {

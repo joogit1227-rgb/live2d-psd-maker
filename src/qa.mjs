@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { inspectPsd, readPngRgba } from './psd.mjs';
-import { loadDefaults, readJson, relativeProjectPath, writeJson } from './utils.mjs';
+import { loadDefaults, loadLayerMap, readJson, relativeProjectPath, writeJson } from './utils.mjs';
 
 function centroid(image, predicate = () => true, threshold = 16) {
   let sx = 0;
@@ -136,39 +136,59 @@ function expressionRegistration(layerDir, canvasWidth, tolerance) {
   };
 }
 
-export function runQa({ psdFile, layerDir, buildReportFile, reportFile }) {
+export function runQa({ psdFile, layerDir, buildReportFile, reportFile, contract = loadLayerMap() }) {
   const defaults = loadDefaults();
   const build = readJson(buildReportFile);
   const psd = inspectPsd(psdFile);
   const names = psd.layers.map((layer) => layer.name);
   const positions = new Map(names.map((name, index) => [name, index]));
-  const required = ['face', 'eyewhite', 'irides', 'mouth_close'];
+  const required = [...new Set(contract.layers.filter((entry) => entry.required).map((entry) => entry.target))];
   const before = (back, front) => !positions.has(back) || !positions.has(front) || positions.get(back) < positions.get(front);
   const visible = psd.layers.every((layer) => {
     if (!layer.imageData) return false;
     for (let index = 3; index < layer.imageData.data.length; index += 4) if (layer.imageData.data[index] > defaults.quality.alphaThreshold) return true;
     return false;
   });
-  const registration = expressionRegistration(layerDir, psd.width, defaults.quality.registrationTolerancePixels);
-  const mouthArtwork = mouthArtworkQuality(layerDir, psd.width, psd.height, defaults.quality);
+  const isAnime25 = contract.layers.some((entry) => entry.requiredForProduction);
+
+  let orderChecks;
+  let registration = null;
+  let mouthArtwork = null;
+  if (isAnime25) {
+    orderChecks = {
+      armsBehindTopwear: before('handwear', 'topwear'),
+      bodyBehindNeck: before('topwear', 'neck') && before('handwear', 'neck'),
+      neckBehindFace: before('neck', 'face'),
+      facePartsInFront: ['eyewhite', 'irides', 'eyelash', 'eyebrow', 'mouth_close', 'mouth_open', 'eye_close'].every((name) => before('face', name)),
+      frontHairInFront: ['face', 'eyewhite', 'irides', 'mouth_close', 'eye_close'].every((name) => before(name, 'front hair')),
+    };
+    registration = expressionRegistration(layerDir, psd.width, defaults.quality.registrationTolerancePixels);
+    mouthArtwork = mouthArtworkQuality(layerDir, psd.width, psd.height, defaults.quality);
+  } else {
+    const bodyTargets = ['BackHair', 'Bottomwear', 'ArmL', 'ArmR', 'Topwear', 'Neck', 'EarL', 'EarR'];
+    const faceParts = ['EyeWhiteL', 'EyeWhiteR', 'EyeL', 'EyeR', 'EyelashL', 'EyelashR', 'EyebrowL', 'EyebrowR', 'Nose', 'Mouth'];
+    orderChecks = {
+      bodyBehindFace: bodyTargets.filter((name) => positions.has(name)).every((name) => before(name, 'Face')),
+      facePartsInFront: faceParts.filter((name) => positions.has(name)).every((name) => before('Face', name)),
+      frontHairInFront: ['Face', ...faceParts].filter((name) => positions.has(name)).every((name) => before(name, 'FrontHair')),
+    };
+  }
+
   const checks = {
     requiredLayers: required.every((name) => positions.has(name)),
     uniqueLayerNames: new Set(names).size === names.length,
     visibleLayerPixels: visible,
-    armsBehindTopwear: before('handwear', 'topwear'),
-    bodyBehindNeck: before('topwear', 'neck') && before('handwear', 'neck'),
-    neckBehindFace: before('neck', 'face'),
-    facePartsInFront: ['eyewhite', 'irides', 'eyelash', 'eyebrow', 'mouth_close', 'mouth_open', 'eye_close'].every((name) => before('face', name)),
-    frontHairInFront: ['face', 'eyewhite', 'irides', 'mouth_close', 'eye_close'].every((name) => before(name, 'front hair')),
-    productionExpressions: build.missingProduction.length === 0 && build.placeholders.length === 0,
-    expressionRegistration: Object.values(registration.checks).every(Boolean),
-    expressionArtwork: Object.values(mouthArtwork.checks).every(Boolean),
+    ...orderChecks,
+    productionExpressions: isAnime25 ? build.missingProduction.length === 0 && build.placeholders.length === 0 : true,
+    expressionRegistration: registration ? Object.values(registration.checks).every(Boolean) : true,
+    expressionArtwork: mouthArtwork ? Object.values(mouthArtwork.checks).every(Boolean) : true,
   };
   const blockingChecks = Object.fromEntries(Object.entries(checks).filter(([name]) => !['productionExpressions', 'expressionRegistration', 'expressionArtwork'].includes(name)));
   const structuralPass = Object.values(blockingChecks).every(Boolean);
   const productionReady = structuralPass && checks.productionExpressions && checks.expressionRegistration && checks.expressionArtwork;
   const report = {
     schemaVersion: 1,
+    contract: isAnime25 ? 'anime25' : 'live2d',
     psd: relativeProjectPath(psdFile),
     canvas: [psd.width, psd.height],
     layerOrder: names,

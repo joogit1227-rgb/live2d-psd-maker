@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "inference": {
-    "backend": "colab"
+    "backend": "local"
   },
   "seeThrough": {
     "repository": "https://github.com/shitagaki-lab/see-through.git",
@@ -13,10 +13,9 @@
     "splitTopBottomLeftRight": true,
     "groupOffload": false
   },
-  "colab": {
-    "requiredGpuPattern": "L4",
-    "port": 0,
-    "connectTimeoutSeconds": 3600
+  "local": {
+    "repository": ".still2rig-psd/see-through",
+    "python": ".still2rig-psd/see-venv/Scripts/python.exe"
   },
   "quality": {
     "alphaThreshold": 16,

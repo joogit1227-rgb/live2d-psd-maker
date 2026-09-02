@@ -1,46 +1,32 @@
 # Troubleshooting
 
-## Colab MCP is missing in Codex
+## `doctor` reports the local See-through environment is not ready
 
-Run `npm run doctor`. Confirm `colab-mcp-go` is on `PATH`, trust the project,
-then restart Codex so `.codex/config.toml` is loaded. Do not copy the config into
-the global Codex file unless you intentionally want a global server.
+Run `npm run doctor -- --json`. If `localSeeThrough.ok` is false, check whether
+the pinned See-through repository exists under `.still2rig-psd/see-through` and
+the venv at `.still2rig-psd/see-venv`. The repository must be checked out at the
+exact revision recorded in `configs/default.json` (`seeThrough.revision`). See
+`実装フェーズ.md` (フェーズ1) for the full setup steps. Do not change
+`~/.codex/config.toml`; the local backend needs no MCP server.
 
-The restart loads MCP configuration into the current Codex session. It is not a
-required step before every conversion. Colab MCP Go is installed separately and
-is not bundled in this repository.
+## Inference fails with an input hash mismatch
 
-## Another Colab MCP process is already running
+`run` verifies the job input SHA-256 before starting. If the copied input under
+`.still2rig-psd/jobs/<job>/input/` was modified, prepare a fresh job instead of
+tampering with the hash.
 
-The project bridge selects an available localhost port automatically, so a
-global or another project-scoped Colab MCP process can remain running. Do not
-stop the other process. If `STILL2RIG_COLAB_PORT` was set explicitly, remove the
-override or choose a free port, then restart Codex.
+## Inference is slow or uses almost all VRAM
 
-## The wrong Chrome profile opened
+At 1280px the run peaks near 16 GB of VRAM and can take several tens of minutes.
+Lower the resolution (for example `resolution: 1024` in `configs/default.json`)
+or enable `groupOffload: true` to trade speed for memory.
 
-Still2Rig PSD should not open Chrome. Its wrapper always passes `--no-browser`.
-Run `npm run still2rig-psd -- colab-url`, copy the URL, and paste it into the desired
-already-signed-in profile. If a browser opened automatically, another Colab MCP
-configuration is probably active.
+## See-through finished without a PSD output
 
-## The MCP tool waits for an hour
-
-The 3600-second value is a connection window, not a promise that inference takes
-an hour. Open the printed tokenized URL. If connection cannot be established,
-cancel the tool rather than opening another profile through automation.
-
-## Wrong GPU
-
-The default job requires an L4. Select L4 in the Colab UI before running the
-generated cells. The worker fails before inference if the detected GPU name does
-not match.
-
-## Final cell finished but no local ZIP is visible
-
-Check the download shelf and normal download directory of the same Chrome
-profile. The ZIP is named `still2rig-psd-<job>.zip`. Move it to a known local path
-and run `still2rig-psd import`.
+The pipeline stops if `run` completes without any `.psd` under
+`raw/imported/layerdiff_output/`. Check the `local-gpu-run.log` and
+`local-gpu-run-err.log` style logs under `.still2rig-psd/` for the actual Python
+exception before retrying.
 
 ## The report says more expression work is needed
 

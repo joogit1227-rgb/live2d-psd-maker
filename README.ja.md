@@ -1,8 +1,7 @@
 # Still2Rig PSD
 
-1枚のアニメキャラクター静止画像を、Codexとユーザーが承認したGoogle Colab
-GPUで分解し、構造検証済みPSDへ仕上げ、組み込みWebUIですぐに確認するための
-プロジェクトです。
+1枚のアニメキャラクター静止画像を、CodexとローカルのSee-through GPU実行で分解し、
+構造検証済みPSDへ仕上げ、組み込みWebUIですぐに確認するためのプロジェクトです。
 
 [English README](README.md)
 
@@ -12,9 +11,9 @@ GPUで分解し、構造検証済みPSDへ仕上げ、組み込みWebUIですぐ
 動き、表示位置、拡大縮小を確認できます。
 
 Still2Rig PSDは、Codexから使うことを前提にしています。画像を添付して変換を
-依頼すると、Codexが作業の準備、承認済みColab上での処理、ダウンロード結果の
-検証、PSD組み立て、品質確認まで進めます。Googleへのログイン、使用するChrome
-プロファイル、GPU、Colab接続の承認はユーザーが管理します。
+依頼すると、Codexがジョブの準備、固定リビジョンのSee-throughをローカルGPUで実行、
+返ってきたレイヤーとハッシュの検証、PSD組み立て、品質確認まで進めます。ローカル
+See-through環境の管理と、元画像にない正しい表情素材の用意はユーザーが行います。
 
 > **現在はv0.1 alphaです。** ニュートラルな静止画像1枚だけから、正しい閉じ目や
 > 別の口形を常に生成できるわけではありません。不足している表情素材を
@@ -23,9 +22,7 @@ Still2Rig PSDは、Codexから使うことを前提にしています。画像�
 ## 使用している技術
 
 - [See-through](https://github.com/shitagaki-lab/see-through)：静止画像を意味のある
-  パーツごとに分離
-- [Colab MCP Go](https://github.com/shinshin86/colab-mcp-go)：ユーザー承認後の
-  Google ColabをCodexから操作
+  パーツごとに分離。固定リビジョンをチェックアウトし、ローカルGPUで実行
 - ローカル処理：ハッシュ検証、レイヤー整理、PSD組み立て、構造品質の確認
 - 組み込みWebUI：まばたき、口、全身、髪揺れ、ドラッグ、拡大縮小の確認
 
@@ -35,38 +32,25 @@ Still2Rig PSDは、Codexから使うことを前提にしています。画像�
 
 - Codex CLI、IDE拡張、またはデスクトップアプリ
 - Node.js 20.19以上
-- Python 3.9以上とPillow
-- Go 1.25以上
-- L4ランタイムを利用できるGoogle Colabアカウント
+- Python 3.12（torch + CUDA 12.8 を入れた専用venvを使用）
+- 16GB以上のVRAMを持つNVIDIA GPU（1280px実行では上限近くまで使用します）
 
 プロジェクト直下で次を実行します。
 
 ```bash
 npm install
 python3 -m pip install -r requirements-local.txt
-go install github.com/shinshin86/colab-mcp-go/cmd/colab-mcp-go@v0.0.0-20260824110853-5c9e997958bf
 npm run doctor
 ```
 
-Codexを起動する前に、`$(go env GOPATH)/bin`へ`PATH`が通っていることを確認して
-ください。
-インストールコマンドは、このプロジェクトで動作確認したColab MCP Goの版に固定
-しています。
+ローカルSee-through環境（固定リビジョンのリポジトリは`.still2rig-psd/see-through`、
+venvは`.still2rig-psd/see-venv`）の構築手順は、`実装フェーズ.md`（フェーズ1）を参照
+してください。`doctor`が両者の準備状態を報告します。
 
 ### 2. このプロジェクトでCodexを起動する
 
-プロジェクト直下をCodexで開き、プロジェクト固有の`.codex/config.toml`を信頼
-します。現在のセッションにColab MCPツールが表示されない場合は、一度Codexを
-再起動してください。グローバルなCodex設定を書き換える必要はありません。
-接続用のローカルポートは空いている番号が自動選択されるため、別のCodex
-プロジェクトが起動したColab MCPとも共存できます。
-
-Colab MCP Go本体は、このリポジトリに同梱していません。手順1でインストールした
-`colab-mcp-go`を、プロジェクト設定から必要なときに起動します。このプロジェクトは、
-すでに動いているグローバル側のプロセスを探して再利用するのではなく、専用の
-プロセスを空きポートで起動します。ほかのプロセスを終了する必要はありません。
-Codexの再起動が必要なのは、MCP設定を現在のセッションへ読み込ませる場合です。
-PSDを作るたびに再起動する必要はありません。
+プロジェクト直下をCodexで開きます。ローカルバックエンドにはMCPサーバーや外部ブリッジは
+不要で、推論はすべてこのマシン上で実行されます。
 
 ### 3. 画像を渡してCodexへ依頼する
 
@@ -74,26 +58,17 @@ PNG、JPEG、WebPのアニメキャラクター画像を添付するか、ロー
 伝えて、次のように依頼します。
 
 ```text
-$still2rig-psd を使って、このアニメキャラクターの静止画像を、私が承認する
-Google Colabセッション経由で検証済みレイヤーPSDに変換してください。
-接続後は、結果の取り込み、PSD組み立て、品質確認まで進めて、最後にプレビューの
-開き方を教えてください。
+$still2rig-psd を使って、このアニメキャラクターの静止画像を、ローカル
+See-through実行で検証済みレイヤーPSDに変換してください。
+品質確認まで進めて、最後にプレビューの開き方を教えてください。
 ```
 
 Codexは次の作業を進めます。
 
 1. 画像をGit管理外の作業場所へコピーし、SHA-256を記録する
-2. Colabで使うアップロード、準備、分離、ダウンロード用セルを生成する
-3. トークン付きColab URLを表示し、ユーザーの接続承認を待つ
-4. 承認されたL4ランタイムで、固定したSee-throughを実行する
-5. ダウンロード結果を検証し、レイヤーを整理してPSDを組み立てる
-6. 構造品質を確認し、生成PSDと残っている表情・動作上の課題を報告する
-
-Colabが結果ZIPをブラウザへダウンロードしたあと、Codexがファイルを自動で
-見つけられない場合は、ダウンロード先の場所を伝える必要があります。
-
-Colab URLには接続用トークンが含まれます。公開、共有、スクリーンショットへの掲載は
-しないでください。
+2. 固定したSee-throughをローカルGPUで実行する（1280pxで数十分かかります）
+3. 返ってきたレイヤーとハッシュを検証し、レイヤーを整理してPSDを組み立てる
+4. 構造品質を確認し、生成PSDと残っている表情・動作上の課題を報告する
 
 ### 4. 生成PSDを確認する
 
@@ -111,14 +86,10 @@ npm run preview
 
 | Codexが行うこと | ユーザーが行うこと |
 | --- | --- |
-| ローカル作業の準備とColab用セルの生成 | 使用するChromeプロファイルとGoogleアカウントの選択 |
-| 接続承認後のSee-through実行 | Colab URLを開き、L4ランタイムを選択 |
-| ダウンロード結果とハッシュの検証 | Colab MCP接続の承認 |
-| レイヤー整理、PSD組み立て、構造品質の確認 | ランタイムを終了・削除するタイミングの判断 |
-| 出力場所とプレビュー方法の報告 | 元画像にない正しい表情素材の用意 |
-
-Still2Rig PSDは、Chromeの自動操作、Googleへのログイン、アカウント選択、ランタイム
-割り当て、グローバルCodex設定の変更、Colabランタイムの終了・削除を行いません。
+| ローカルジョブの準備と固定See-throughの実行 | 長時間のGPU推論を実行するタイミング、解像度・オフロード設定の判断 |
+| 返ってきたレイヤーとハッシュの検証 | 元画像にない正しい表情素材の用意 |
+| レイヤー整理、PSD組み立て、構造品質の確認 | QA結果の確認と、修復するかやり直すかの判断 |
+| 出力場所とプレビュー方法の報告 | ローカルSee-through環境とモデルダウンロードの管理 |
 
 ## 出力されるファイル
 
@@ -127,16 +98,15 @@ Still2Rig PSDは、Chromeの自動操作、Googleへのログイン、アカウ�
 ```text
 .still2rig-psd/jobs/<名前>/
   input/                 コピーした元画像
-  colab/                 生成したColab用セル
-  raw/imported/          検証済みのSee-through結果
+  raw/imported/          検証済みのSee-through結果（layerdiff_output + run-manifest.json）
   processed/layers/      整理したキャンバス全体のレイヤー
   output/<名前>.psd      組み立てたPSD
   reports/               コンタクトシートと品質確認結果
   job.json               ハッシュ、設定、処理記録
 ```
 
-元画像、生成PSD、Colab接続トークン、ログ、スクリーンショット、動画、モデル、
-ダウンロードZIPは、既定でGit管理対象外です。
+元画像、生成PSD、ログ、スクリーンショット、動画、モデル、そして`.still2rig-psd/`配下の
+See-throughチェックアウトとvenvは、既定でGit管理対象外です。
 
 ## 品質確認と制限
 
@@ -170,33 +140,62 @@ Still2Rig PSDは、Chromeの自動操作、Googleへのログイン、アカウ�
 
 ```bash
 npm run still2rig-psd -- prepare ./character.png --name demo
-npm run still2rig-psd -- colab-url
+npm run still2rig-psd -- run demo --backend local
 npm run still2rig-psd -- status demo
-npm run still2rig-psd -- import demo /path/to/still2rig-psd-demo.zip
 npm run still2rig-psd -- finalize demo --expressions /path/to/expression-layers
 npm run still2rig-psd -- repair demo --expressions /path/to/repaired-expression-layers
 ```
 
-`repair` は検証済みの取り込み結果を再利用するため、Colab推論をやり直しません。
+See-throughを実行する代わりに、`finalize`/`repair`は既存PSDや、キャンバス全体の
+透過PNGレイヤー群をレイヤー源として読み込めます。
+
+```bash
+npm run still2rig-psd -- finalize demo --from-psd /path/to/existing.psd
+npm run still2rig-psd -- finalize demo --from-layers /path/to/layer-pngs
+```
+
+どちらもSee-through経路と同じ「正規化レイヤー集合」（`processed/layers/` +
+`layers.json`）へ変換されるため、手作業で用意したレイヤー群も同じレイヤー整理、
+PSD組み立て、構造QAを通ります。`--from-psd`は、プロジェクトのvenvを使って
+PSDの可視レイヤーをキャンバス全体のRGBA PNGとして読み出します。
+
+`finalize`/`repair`はレイヤー契約に沿ってPSDを組み立てます。既定の契約は
+Live2D（`configs/layer-contract.json`）で、`BackHair`/`EyeWhiteL`/`Mouth`のような
+レイヤー名になり、別途の表情レイヤーは不要です。`--contract anime25`を指定すると
+Anime2.5互換（`configs/layer-map.json`）になり、制作には表情レイヤー
+（`mouth_open`、`eye_close`）が必要です。Anime2.5契約は、Live2Dパイプラインが
+安定するまでの比較・互換確認用として残しています。
+
+単一レイヤーは、元を壊さずに左右分割の「候補」として生成できます。
+
+```bash
+npm run still2rig-psd -- split-lr demo --layer handwear.png          # 候補生成
+npm run still2rig-psd -- split-lr demo --layer handwear.png --adopt  # 採用
+npm run still2rig-psd -- split-lr demo --layer handwear.png --reject # 取消
+```
+
+元レイヤーは保持されます。候補は`processed/layer-splits/`に置かれ、
+`--adopt`で`-l`/`-r`を`processed/layers/`へコピーします（Live2D契約が参照）。
+`--reject`は候補と採用済みコピーの両方を削除します。
+
+`repair` は検証済みのローカル結果を再利用するため、See-through推論をやり直しません。
 現在のPSDとレポートをGit管理外のジョブ領域へ退避し、隔離された修復領域で
 再構築と構造QAを完了してから、WebUIが参照するPSDを更新します。
 
 ## セキュリティとプライバシー
 
-- Colab MCPはlocalhostだけで待ち受け、ランダムな接続トークンを必要とします。
-- 元画像と生成セルは、処理のためユーザーが承認したColabへ送信されます。ランタイムは
-  ユーザーが終了するまで割り当てられたままです。
+- 固定リビジョンのSee-through、モデル、生成レイヤーは、このマシン上のGit管理外
+  `.still2rig-psd/`にのみ置かれます。
 - 組み込みプレビューは`127.0.0.1`で待ち受け、Git管理外の生成PSDだけを提供します。
-- 受け取ったZIPは信頼せず、パストラバーサル、シンボリックリンク、容量制限、
-  ハッシュ不一致を検査します。
+- 生成結果は信頼せず、PSD組み立て前にサイズとハッシュの整合性を検査します。
 - 必要な権利を持たない元画像や生成物を公開しないでください。
 
 詳細は[セキュリティ、プライバシー、承認境界](docs/security.md)を参照してください。
 
 ## ライセンス
 
-Still2Rig PSDはMITライセンスです。See-throughとColab MCP Goは別個の
-Apache-2.0プロジェクトです。プレビューにはMITライセンスのAnime2.5DRig
+Still2Rig PSDはMITライセンスです。See-throughは別個のApache-2.0プロジェクトで、
+固定リビジョンをローカルで実行します。プレビューにはMITライセンスのAnime2.5DRig
 `rigger.js`をライセンス文とともに収録しています。外部ツールがダウンロードする
 モデルには、追加の利用条件が設定されている場合があります。
 
@@ -204,7 +203,7 @@ Apache-2.0プロジェクトです。プレビューにはMITライセンスのA
 
 ## 関連ドキュメント
 
-- [CodexとColabの処理手順](docs/codex-workflow.md)
+- [Codexの処理手順](docs/codex-workflow.md)
 - [構成と処理記録](docs/architecture.md)
 - [生成されたPSDで確認できていること](docs/quality-gates.ja.md)
 - [セキュリティ、プライバシー、承認境界](docs/security.md)

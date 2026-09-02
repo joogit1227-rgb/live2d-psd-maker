@@ -1,16 +1,33 @@
 #!/usr/bin/env python3
-"""Clean See-through PNG layers and emit deterministic geometry metadata."""
+"""Normalize layer sources into cleaned full-canvas PNG layers with a manifest.
+
+Input sources:
+  see-through: raw See-through output root (rglob locates the semantic layer dir)
+  psd:         a PSD file (requires psd-tools, available in the project venv)
+  png:         a directory of full-canvas PNG layers
+
+Output:
+  output-dir:    cleaned full-canvas PNG layers
+  report:        layer-inspection.json (geometry + source manifest)
+  contact-sheet: thumbnail contact sheet
+  layers.json:   normalized layer manifest next to the output directory
+"""
 
 from __future__ import annotations
 
 import argparse
 import json
 import math
-import shutil
+import tempfile
 from collections import deque
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter
+
+try:
+    from psd_tools import PSDImage
+except ImportError:  # pragma: no cover - venv-only dependency
+    PSDImage = None
 
 
 OPTIONAL_DROP = {"bottomwear.png", "handwear.png", "earwear.png", "headwear.png"}
@@ -28,6 +45,49 @@ def locate_layer_dir(root: Path) -> Path:
         raise FileNotFoundError("could not locate a See-through layer directory")
     candidates.sort(key=lambda item: (-item[0], item[1], item[2].as_posix()))
     return candidates[0][2]
+
+
+def safe_layer_name(name: str) -> str:
+    safe = "".join(ch if ch.isalnum() or ch in " ._-" else "_" for ch in name).strip(" .")
+    return safe or "layer"
+
+
+def collect_see_through_sources(root: Path) -> tuple[dict[str, Path], str]:
+    layer_dir = locate_layer_dir(root)
+    return {path.name: path for path in layer_dir.glob("*.png")}, "see-through"
+
+
+def collect_png_sources(layer_dir: Path) -> tuple[dict[str, Path], str]:
+    if not layer_dir.is_dir():
+        raise FileNotFoundError(layer_dir)
+    sources = {path.name: path for path in layer_dir.glob("*.png")}
+    if not sources:
+        raise ValueError(f"no PNG layers found in {layer_dir}")
+    return sources, "png-layers"
+
+
+def collect_psd_sources(psd_file: Path) -> tuple[dict[str, Path], str, tempfile.TemporaryDirectory]:
+    if PSDImage is None:
+        raise RuntimeError("Importing a PSD requires psd-tools. Run this command with the project venv python.")
+    if not psd_file.is_file():
+        raise FileNotFoundError(psd_file)
+    psd = PSDImage.open(psd_file)
+    temp = tempfile.TemporaryDirectory(prefix="still2rig-psd-layers-")
+    temp_dir = Path(temp.name)
+    sources = {}
+    for layer in psd:
+        if not getattr(layer, "visible", True) or not layer.name:
+            continue
+        image = layer.composite()
+        x, y = layer.offset
+        canvas = Image.new("RGBA", (psd.width, psd.height), (0, 0, 0, 0))
+        canvas.paste(image, (x, y), image)
+        name = safe_layer_name(layer.name) + ".png"
+        canvas.save(temp_dir / name, optimize=True)
+        sources[name] = temp_dir / name
+    if not sources:
+        raise ValueError(f"No visible layers found in {psd_file.name}")
+    return sources, "psd", temp
 
 
 def clean_alpha(image: Image.Image, threshold: int, min_pixels: int) -> tuple[Image.Image, int]:
@@ -116,7 +176,9 @@ def make_contact_sheet(files: list[Path], destination: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--raw-root", type=Path, required=True)
+    parser.add_argument("--input-type", choices=["see-through", "psd", "png"], required=True,
+                        help="see-through raw root, PSD file, or PNG layer directory")
+    parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--contact-sheet", type=Path, required=True)
@@ -127,59 +189,82 @@ def main() -> None:
     parser.add_argument("--drop-optional-below", type=int, default=1000)
     args = parser.parse_args()
 
-    layer_dir = locate_layer_dir(args.raw_root)
-    args.output_dir.mkdir(parents=True, exist_ok=True)
-    sources: dict[str, Path] = {path.name: path for path in layer_dir.glob("*.png")}
-    expression_names = []
-    override_names = []
-    if args.layer_overrides:
-        if not args.layer_overrides.is_dir():
-            raise FileNotFoundError(args.layer_overrides)
-        for candidate in sorted(args.layer_overrides.glob("*.png")):
-            if candidate.name not in sources:
-                raise ValueError(f"layer override does not match an imported layer: {candidate.name}")
-            if candidate.name in EXPRESSION_FILES:
-                raise ValueError(f"use --expressions for expression layer: {candidate.name}")
-            sources[candidate.name] = candidate
-            override_names.append(candidate.name)
-    if args.expressions:
-        if not args.expressions.is_dir():
-            raise FileNotFoundError(args.expressions)
-        for name in sorted(EXPRESSION_FILES):
-            candidate = args.expressions / name
-            if candidate.is_file():
-                sources[name] = candidate
-                expression_names.append(name)
+    temp = None
+    try:
+        if args.input_type == "psd":
+            sources, source_tag, temp = collect_psd_sources(args.input)
+        elif args.input_type == "png":
+            sources, source_tag = collect_png_sources(args.input)
+        else:
+            sources, source_tag = collect_see_through_sources(args.input)
 
-    canvas = None
-    rows = []
-    for name, source in sorted(sources.items()):
-        image = Image.open(source).convert("RGBA")
-        if canvas is None:
-            canvas = image.size
-        if image.size != canvas:
-            raise ValueError(f"layer dimensions differ: {name}={image.size}, expected={canvas}")
-        cleaned, meaningful = clean_alpha(image, args.alpha_threshold, args.minimum_component_pixels)
-        dropped = name in OPTIONAL_DROP and meaningful < args.drop_optional_below
-        target = args.output_dir / name
-        if not dropped:
-            cleaned.save(target, optimize=True)
-        row = {"name": name, **geometry(cleaned, args.alpha_threshold), "dropped": dropped}
-        rows.append(row)
+        args.output_dir.mkdir(parents=True, exist_ok=True)
+        expression_names = []
+        override_names = []
+        if args.layer_overrides:
+            if not args.layer_overrides.is_dir():
+                raise FileNotFoundError(args.layer_overrides)
+            for candidate in sorted(args.layer_overrides.glob("*.png")):
+                if candidate.name not in sources:
+                    raise ValueError(f"layer override does not match an imported layer: {candidate.name}")
+                if candidate.name in EXPRESSION_FILES:
+                    raise ValueError(f"use --expressions for expression layer: {candidate.name}")
+                sources[candidate.name] = candidate
+                override_names.append(candidate.name)
+        if args.expressions:
+            if not args.expressions.is_dir():
+                raise FileNotFoundError(args.expressions)
+            for name in sorted(EXPRESSION_FILES):
+                candidate = args.expressions / name
+                if candidate.is_file():
+                    sources[name] = candidate
+                    expression_names.append(name)
 
-    written = sorted(path for path in args.output_dir.glob("*.png") if path.is_file())
-    make_contact_sheet(written, args.contact_sheet)
-    report = {
-        "schemaVersion": 1,
-        "canvas": list(canvas or (0, 0)),
-        "layers": rows,
-        "expressionFiles": expression_names,
-        "layerOverrides": override_names,
-        "counts": {"source": len(sources), "written": len(written), "dropped": sum(row["dropped"] for row in rows)},
-    }
-    args.report.parent.mkdir(parents=True, exist_ok=True)
-    args.report.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps(report))
+        canvas = None
+        rows = []
+        for name, source in sorted(sources.items()):
+            image = Image.open(source).convert("RGBA")
+            if canvas is None:
+                canvas = image.size
+            if image.size != canvas:
+                raise ValueError(f"layer dimensions differ: {name}={image.size}, expected={canvas}")
+            cleaned, meaningful = clean_alpha(image, args.alpha_threshold, args.minimum_component_pixels)
+            dropped = name in OPTIONAL_DROP and meaningful < args.drop_optional_below
+            target = args.output_dir / name
+            if not dropped:
+                cleaned.save(target, optimize=True)
+            row = {"name": name, **geometry(cleaned, args.alpha_threshold), "dropped": dropped}
+            rows.append(row)
+
+        written = sorted(path for path in args.output_dir.glob("*.png") if path.is_file())
+        make_contact_sheet(written, args.contact_sheet)
+        report = {
+            "schemaVersion": 1,
+            "source": source_tag,
+            "canvas": list(canvas or (0, 0)),
+            "layers": rows,
+            "expressionFiles": expression_names,
+            "layerOverrides": override_names,
+            "counts": {"source": len(sources), "written": len(written), "dropped": sum(row["dropped"] for row in rows)},
+        }
+        args.report.parent.mkdir(parents=True, exist_ok=True)
+        args.report.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+
+        manifest = {
+            "schemaVersion": 1,
+            "source": source_tag,
+            "canvas": list(canvas or (0, 0)),
+            "layers": [
+                {"name": row["name"], "dropped": row["dropped"]}
+                for row in sorted(rows, key=lambda row: row["name"])
+            ],
+        }
+        (args.output_dir.parent / "layers.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+        print(json.dumps(report))
+    finally:
+        if temp is not None:
+            temp.cleanup()
 
 
 if __name__ == "__main__":

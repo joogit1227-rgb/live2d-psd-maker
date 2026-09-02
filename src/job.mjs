@@ -44,7 +44,7 @@ export function prepareJob(inputValue, requestedName) {
   const root = jobRoot(jobId);
   if (fs.existsSync(root)) throw new Error(`Job already exists: ${jobId}`);
 
-  for (const dir of ['input', 'colab', 'raw', 'processed', 'output', 'reports']) {
+  for (const dir of ['input', 'raw', 'processed', 'output', 'reports']) {
     fs.mkdirSync(path.join(root, dir), { recursive: true });
   }
   const copiedInput = path.join(root, 'input', `source${extension}`);
@@ -64,16 +64,10 @@ export function prepareJob(inputValue, requestedName) {
     },
     inference: defaults.seeThrough,
     inferenceBackend,
-    colab: {
-      requiredGpuPattern: defaults.colab.requiredGpuPattern,
-    },
     result: null,
   };
   writeJson(path.join(root, 'job.json'), manifest);
   prepareInference({
-    root,
-    manifest,
-    copiedInput,
     backend: inferenceBackend,
   });
   return manifest;

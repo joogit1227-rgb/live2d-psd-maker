@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 
 import { chromium } from 'playwright';
+import { writePngRgba } from '../../src/psd.mjs';
 
 const webuiRoot = path.resolve(import.meta.dirname, '..');
 const repositoryRoot = path.resolve(webuiRoot, '..');
@@ -45,8 +46,38 @@ await fs.writeFile(path.join(fixtureJobRoot, 'job.json'), `${JSON.stringify({
   state: 'production-structure-ready',
   result: {
     productionReady: true,
+    contract: 'anime25',
     psd: `.still2rig-psd/jobs/${fixtureJobId}/output/${fixtureJobId}.psd`,
   },
+}, null, 2)}\n`);
+
+// レイヤー編集 UI 用に processed/layers と layers.json を用意する。
+const layersDir = path.join(fixtureJobRoot, 'processed', 'layers');
+await fs.mkdir(layersDir, { recursive: true });
+function makeLayerPng(name) {
+  const width = 256;
+  const height = 256;
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const index = (y * width + x) * 4;
+      data[index] = 200;
+      data[index + 1] = 110;
+      data[index + 2] = 60;
+      data[index + 3] = x < width / 2 ? 255 : 0;
+    }
+  }
+  writePngRgba(path.join(layersDir, name), { width, height, data });
+}
+for (const name of ['back hair.png', 'topwear.png', 'neck.png', 'face.png', 'eyewhite.png', 'irides.png', 'mouth.png', 'front hair.png']) {
+  makeLayerPng(name);
+}
+await fs.writeFile(path.join(fixtureJobRoot, 'processed', 'layers.json'), `${JSON.stringify({
+  schemaVersion: 1,
+  source: 'png-layers',
+  canvas: [256, 256],
+  layers: ['back hair.png', 'topwear.png', 'neck.png', 'face.png', 'eyewhite.png', 'irides.png', 'mouth.png', 'front hair.png']
+    .map((name) => ({ name, dropped: false })),
 }, null, 2)}\n`);
 
 const server = spawn(process.execPath, [
@@ -86,7 +117,11 @@ try {
   const unknownPsdStatus = (await fetch(`${baseUrl}/api/generated-psds/not-a-real-id`)).status;
   browser = await chromium.launch({
     headless: true,
-    args: ['--use-angle=metal', '--enable-webgl', '--ignore-gpu-blocklist'],
+    // `--use-angle=metal` is macOS-only; Windows needs SwiftShader software GL
+    // so the QA harness still sees a working WebGL context.
+    args: process.platform === 'darwin'
+      ? ['--use-angle=metal', '--enable-webgl', '--ignore-gpu-blocklist']
+      : ['--use-angle=swiftshader', '--enable-webgl', '--ignore-gpu-blocklist'],
   });
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const consoleErrors = [];
@@ -120,6 +155,24 @@ try {
     modelName: document.querySelector('#model-name')?.textContent,
     selectedValue: document.querySelector('#generated-psd-select')?.value,
   }));
+
+  // レイヤー編集 UI
+  await page.waitForFunction(() => document.querySelectorAll('#layer-list .layer-item').length > 0, null, { timeout: 10_000 });
+  const layerEditorState = await page.evaluate(() => ({
+    items: document.querySelectorAll('#layer-list .layer-item').length,
+    required: document.querySelector('#layer-required')?.textContent ?? '',
+  }));
+  const firstCheckbox = page.locator('#layer-list .layer-item input[type="checkbox"]').first();
+  const visibilityBefore = await firstCheckbox.isChecked();
+  await firstCheckbox.click();
+  await page.waitForTimeout(250);
+  const visibilityAfter = await page.evaluate(() => document.querySelector('#layer-list .layer-item')?.getAttribute('data-visible'));
+  await page.locator('#layer-list .layer-item input[type="checkbox"]').first().click();
+  await page.waitForTimeout(250);
+  await page.locator('#layer-rebuild').click();
+  await page.waitForTimeout(400);
+  const rebuildText = await page.locator('#layer-required').textContent();
+
   await page.waitForTimeout(220);
   const initialLayout = await page.evaluate(() => {
     const header = document.querySelector('.app-header')?.getBoundingClientRect();
@@ -435,6 +488,9 @@ try {
     calmHairStillMoves:
       motionMetrics.changedPixelRatio > 0.001 &&
       motionMetrics.meanAbsoluteError > 0.01,
+    layerEditorShowsContractLayers: layerEditorState.items > 0,
+    layerEditorTogglesVisibility: visibilityBefore === true && visibilityAfter === 'false',
+    layerEditorRebuildsPsd: /PSDを再生成しました/.test(rebuildText ?? ''),
     // Pointer deltas are converted from CSS pixels to the PSD canvas space.
     avatarDragWorks: Math.abs(drag.offsetX) > 25 && Math.abs(drag.offsetY) > 12,
     zoomWorks: Math.abs(zoom.scale - 1.35) < 0.001,
@@ -463,6 +519,8 @@ try {
     unknownPsdStatus,
     selectedGeneratedState,
     autoLoadedState,
+    layerEditorState,
+    rebuildText,
     initialLayout,
     summary,
     autoBlinkDefaultsOn,

@@ -40,6 +40,7 @@
       body[data-avatar-dragging='true'] canvas { cursor: grabbing; }
       body[data-avatar-ready='false'] canvas { cursor: default; }
       body[data-qa-background='solid'] canvas { background: #00ff00; }
+      .source-compare { width: min(700px, 100%); max-height: calc(100vh - 184px); height: auto; aspect-ratio: 1; object-fit: contain; border: 1px solid #667089; border-radius: 18px; box-shadow: 0 24px 60px rgb(0 0 0 / 35%); }
       .canvas-hint { margin: 0; color: #9ba7c0; font-size: 11px; line-height: 1.4; text-align: center; opacity: 0; transition: opacity 120ms ease; }
       body[data-avatar-ready='true'] .canvas-hint { opacity: 1; }
       .drop-overlay { position: absolute; z-index: 5; inset: 20px; display: grid; place-items: center; pointer-events: none; opacity: 0; transform: scale(.985); border: 2px dashed #72d9ff; border-radius: 20px; background: rgb(10 18 31 / 88%); backdrop-filter: blur(7px); transition: opacity 120ms ease, transform 120ms ease; }
@@ -106,6 +107,21 @@
       button[aria-pressed='true'] { color: #0e1720; background: #72d9ff; border-color: #72d9ff; }
       .demo-row { display: grid; grid-template-columns: 1fr auto; gap: 7px; }
       #demo-start { background: linear-gradient(90deg, #47c8f5, #9b75ff); border: 0; color: #fff; }
+      .layer-editor { display: grid; gap: 12px; margin-bottom: 18px; padding: 14px; border: 1px solid #46516a; border-radius: 12px; background: linear-gradient(135deg, rgb(58 76 110 / 30%), rgb(29 36 52 / 55%)); }
+      .layer-editor-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+      .layer-editor-head .panel-title { margin: 0; }
+      #layer-rebuild { min-height: 36px; white-space: nowrap; }
+      .layer-required { display: grid; gap: 5px; padding: 9px 10px; color: #e8edf9; background: #2c3a55; border: 1px solid #4a5f86; border-radius: 9px; font-size: 11px; line-height: 1.45; }
+      .layer-required.ok { color: #c8f5dd; background: #1f3a2c; border-color: #357a4e; }
+      .layer-compare-row { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+      .layer-list { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; max-height: 280px; overflow-y: auto; }
+      .layer-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 6px; align-items: center; padding: 6px 8px; background: rgb(19 24 35 / 72%); border: 1px solid #3c4559; border-radius: 8px; }
+      .layer-item input[type='checkbox'] { width: 15px; height: 15px; accent-color: #72d9ff; }
+      .layer-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #d8deed; font-size: 12px; }
+      .layer-target { margin-left: 6px; color: #77849f; font-size: 10px; }
+      .layer-move { min-height: 26px; width: 26px; padding: 0; font-size: 13px; }
+      .layer-item[data-visible='false'] .layer-name { color: #7f8da9; text-decoration: line-through; }
+      .layer-item[data-solo='true'] { border-color: #72d9ff; }
       @media (max-width: 1100px) {
         .app-header { grid-template-columns: 300px minmax(420px, 1fr); }
         .status-summary { grid-column: 1 / -1; grid-row: 2; }
@@ -170,6 +186,7 @@
       <div class="workspace">
         <section class="stage" aria-label="PSDプレビュー">
           <canvas id="rig-canvas" width="1280" height="1280" aria-label="Still2Rig PSD motion preview canvas"></canvas>
+          <img id="source-compare" class="source-compare" hidden alt="元画像" />
           <p class="canvas-hint">ドラッグで移動・ホイールで拡大縮小</p>
           <div class="empty-state">
             <strong>PSDを読み込んでください</strong>
@@ -185,6 +202,18 @@
         </section>
 
         <aside class="control-panel">
+          <section class="layer-editor" aria-label="レイヤー編集">
+            <div class="layer-editor-head">
+              <h2 class="panel-title">レイヤーを編集</h2>
+              <button id="layer-rebuild" type="button">PSDを再生成</button>
+            </div>
+            <div id="layer-required" class="layer-required">レイヤー情報を読み込んでいます…</div>
+            <div class="layer-compare-row">
+              <button id="layer-compare-toggle" type="button" aria-pressed="false">元画像と比較</button>
+              <button id="layer-solo-reset" type="button">単独表示を解除</button>
+            </div>
+            <ul id="layer-list" class="layer-list" aria-label="レイヤー一覧"></ul>
+          </section>
           <h2 class="panel-title">動作を確認</h2>
           <div class="quick-check">
             <div class="field-head"><span>最初にまとめて確認</span></div>

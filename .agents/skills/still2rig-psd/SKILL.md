@@ -1,62 +1,40 @@
 ---
 name: still2rig-psd
-description: Convert a user-provided static anime character image into a verified rig-ready PSD by coordinating the Still2Rig PSD local job CLI with a user-approved Google Colab session through Colab MCP Go. Use for Still2Rig PSD conversion, repair, import, or QA requests; do not use for unrelated PSD editing or general browser automation.
+description: Convert a user-provided static anime character image into a verified rig-ready PSD by running the pinned See-through revision locally on the user's GPU and coordinating the Still2Rig PSD job CLI. Use for Still2Rig PSD conversion, repair, or QA requests; do not use for unrelated PSD editing or general browser automation.
 ---
 
 # Still2Rig PSD
 
-Use the project CLI as the source of truth for job state and generated Colab
-cells. Run commands from the repository root.
+Use the project CLI as the source of truth for job state and raw See-through
+results. Run commands from the repository root.
 
 ## Preflight and job creation
 
 1. Run `npm run doctor`. Resolve missing local prerequisites without modifying
    global Codex configuration. Installing software still requires normal user
-   approval.
+   approval. Confirm `localSeeThrough.ok` is true (pinned repository under
+   `.still2rig-psd/see-through` and venv at `.still2rig-psd/see-venv`).
 2. Run `npm run still2rig-psd -- prepare <image> [--name <job>]`.
-3. Confirm the copied input hash in `.still2rig-psd/jobs/<job>/job.json` before any
-   remote execution.
+3. Confirm the copied input hash in `.still2rig-psd/jobs/<job>/job.json` before
+   starting the local run.
 
-## Colab consent boundary
+## Run inference locally
 
-Before connecting, tell the user that the next MCP call will wait for their
-Colab tab. Run `npm run still2rig-psd -- colab-url` and give that URL to the user so
-they can open it in the intended signed-in Chrome profile and select an L4 GPU.
-
-- Use only the `colab-mcp` tools supplied by Colab MCP Go.
-- Do not use Chrome control, an in-app browser, Computer Use, or UI automation.
-- Do not select an account, accept terms, allocate a runtime, or change a GPU on
-  the user's behalf.
-- Call `open_colab_browser_connection` only after clearly announcing it. The
-  MCP approval prompt is the authorization gate.
-- Never call `disconnect_colab_runtime` or delete the runtime. Leave release of
-  compute to the user unless they explicitly request it in the current turn.
-- Stop after three connection failures and report the exact failure; do not
-  switch to another browser or MCP implementation silently.
-
-## Execute the generated cells
-
-After connection, call `list_colab_tools`. Use the notebook tools it reports
-(normally `add_code_cell`, `run_code_cell`, and `get_cells`; names can vary).
-Add and run these exact generated files in order:
-
-1. `01-upload.py`
-2. `02-setup.py`
-3. `03-run.py`
-4. `04-download.py`
-
-Read a cell with `npm run still2rig-psd -- cell <job> <cell-file>`. Do not rewrite
-the cell ad hoc. Wait for completion and inspect outputs after each stage. Stop
-on Python exceptions, input-hash mismatch, wrong GPU, revision mismatch, or a
-missing output PSD. The final cell starts a normal browser download; it does not
-transfer bytes through the MCP response.
-
-## Import and finalize
-
-Once `still2rig-psd-<job>.zip` is present locally, run:
+Run:
 
 ```bash
-npm run still2rig-psd -- import <job> /path/to/still2rig-psd-<job>.zip
+npm run still2rig-psd -- run <job> --backend local
+```
+
+This is a long GPU task (several tens of minutes at 1280px on a 16 GB GPU).
+Announce it before starting. The run verifies the input hash and the pinned
+revision, executes See-through, and writes `raw/imported/layerdiff_output/`
+plus `run-manifest.json`. Stop on input-hash mismatch, revision mismatch, a
+Python exception, or a missing output PSD; do not improvise around these.
+
+## Finalize
+
+```bash
 npm run still2rig-psd -- finalize <job>
 ```
 

@@ -44,6 +44,11 @@ browsing. Symlinks in output directories are not served.
 ## Controls
 
 - Generated-PSD selector and list refresh
+- **Layer editor**: list every contract layer (Anime2.5 or Live2D) with its
+  source PNG, show/hide checkboxes, left/right reorder buttons, a double-click
+  solo highlight, required-layer missing/hidden checks, original-image compare,
+  and a "PSDを再生成" button that rebuilds the output PSD through the local
+  write API.
 - Eye and mouth open/close sliders
 - Automatic blinking toggle, independent of the selected motion mode
 - Static, hair-motion, and full-body-plus-hair motion modes
@@ -57,15 +62,23 @@ browsing. Symlinks in output directories are not served.
 - Canvas drag, wheel zoom, zoom slider, and view reset
 - PSD drag-and-drop and file-picker input
 
+The layer editor writes `processed/layer-edits.json` (visibility and order) via
+the localhost-only API and rebuilds the PSD with the same `buildPsd` used by the
+CLI. The original layer files are never deleted.
+
 Motion settings remain active when another PSD is loaded in the same page.
 Reloading the page restores the standard preset.
 
 ## Expected PSD structure
 
-The renderer follows Anime2.5DRig layer naming, including `face`, `back hair`,
-`front hair`, `eyewhite`, `irides`, `eye_close`, `mouth_open`, and
-`mouth_close`. A missing `face` layer is a blocking error. Missing optional
-parts reduce available animation states.
+The layer editor reads the job's contract (`configs/layer-contract.json` for the
+default Live2D naming, `configs/layer-map.json` for Anime2.5 compatibility) and
+lists every contract layer with its source PNG. The motion renderer follows
+Anime2.5DRig layer naming (`face`, `back hair`, `front hair`, `eyewhite`,
+`irides`, `eye_close`, `mouth_open`, `mouth_close`); a Live2D-named PSD is
+verified with the layer editor instead of the motion renderer. A missing `face`
+layer is a blocking error. Missing optional parts reduce available animation
+states.
 
 This preview does not replace Still2Rig PSD structural QA. Publication-quality
 motion claims still require the capture contract in
