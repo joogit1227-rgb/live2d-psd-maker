@@ -36,7 +36,9 @@ Generated jobs stay under the ignored .still2rig-psd/jobs directory.`;
 }
 
 function commandResult(command, args) {
-  const result = spawnSync(command, args, { encoding: 'utf8' });
+  // GUI アプリから子プロセスを起動するときにコンソールウィンドウが現れないようにする
+  // （Windows: windowsHide）。python 等の子プロセス起動がブロックされるのを防ぐ。
+  const result = spawnSync(command, args, { encoding: 'utf8', windowsHide: true });
   return {
     ok: result.status === 0,
     version: (result.stdout || result.stderr || '').trim().split('\n')[0] || null,

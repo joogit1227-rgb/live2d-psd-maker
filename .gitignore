@@ -2,6 +2,7 @@ node_modules/
 .still2rig-psd/
 desktop-app/node_modules/
 desktop-app/src-tauri/target/
+desktop-app/src-tauri/binaries/
 runs/
 output/
 *.log

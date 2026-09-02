@@ -2,8 +2,28 @@
 
 既存の CLI（Node.js）と Python（See-through / `inspect_layers.py`）を、
 Tauri デスクトップアプリから子プロセスとして呼び出す構成。
-`docs/desktop-app-roadmap.md` の **STEP 2-1（最小疎通実証）** と
-**STEP 2-2（JSONL 通信契約・実行制御）** に対応する。
+`docs/desktop-app-roadmap.md` の **STEP 2-1（最小疎通実証）** 〜 **STEP 5（配布）** に対応する。
+
+## 配布（Windows / NVIDIA GPU 版）
+
+リリースビルドは `npm run desktop:build`（`tauri build`）で生成する。
+インストーラーは `src-tauri/target/release/bundle/` に出力される:
+
+- `still2rig-psd-desktop_0.1.0_x64-setup.exe`（NSIS）
+- `still2rig-psd-desktop_0.1.0_x64_en-US.msi`（MSI）
+
+インストーラーには、アプリ本体・**Node.js（同梱）**・変換処理の JS ソース
+（`bin` / `src` / `configs` / `scripts`）が含まれる。
+
+**モデル（LayerDiff3D + Marigold で約13GB）は含まれない。**
+
+導線:
+1. インストーラー（.exe または .msi）を実行してアプリを起動
+2. 「環境の状態」で Python / 変換エンジン / モデルを確認
+3. See-through 実行環境（Python + モデル）を用意し、「モデルをダウンロード」で取得
+
+> 注意: v0.x では Python（torch / CUDA）と See-through の実行環境は利用者が用意する
+> （モデルの自動DL・リビジョン検証はアプリ側で対応）。
 
 ## 前提
 

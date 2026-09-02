@@ -6,7 +6,7 @@ use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -18,6 +18,10 @@ struct CliOutput {
     stdout: String,
     stderr: String,
 }
+
+/// リリースビルド時に、同梱したリソースディレクトリ（bin / src / configs 等の JSソース群）を保持する。
+/// 開発・テストでは未設定（その場合はリポジトリルートを解決する）。
+static RESOURCE_ROOT: OnceLock<PathBuf> = OnceLock::new();
 
 /// 実行制御の状態。実行中の子プロセスを保持し、キャンセル・二重実行防止に使う。
 struct PipelineState {
@@ -33,13 +37,17 @@ impl Default for PipelineState {
 }
 
 /// リポジトリルート（bin/・configs/・src/ の置き場所）を解決する。
-/// 開発時は src-tauri の2つ上（= リポジトリルート）。配布時は同梱した
-/// Node 側のファイル群を指すよう差し替える（方式 A の展開先）。
+/// 優先順: STILL2RIG_PSD_ROOT（検証・デバッグ用の明示指定）
+///         → リリースビルド: 同梱したリソースディレクトリ
+///         → 開発・テスト: src-tauri の2つ上（= リポジトリルート）
 fn project_root() -> Result<PathBuf, String> {
     if let Ok(root) = std::env::var("STILL2RIG_PSD_ROOT") {
         if !root.is_empty() {
             return Ok(PathBuf::from(root));
         }
+    }
+    if let Some(root) = RESOURCE_ROOT.get() {
+        return Ok(root.clone());
     }
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let root = manifest_dir.join("../..");
@@ -57,12 +65,23 @@ fn project_root() -> Result<PathBuf, String> {
     Ok(PathBuf::from(cleaned))
 }
 
-/// Node 実行ファイルを解決する。同梱した node.exe（sidecar）へ差し替える想定。
+/// Node 実行ファイルを解決する。
+/// 優先順: STILL2RIG_PSD_NODE 環境変数 → 同梱した node.exe（sidecar、リリース時）→ PATH の node。
+/// sidecar はビルド時に resource_dir 直下へ node.exe として展開される。
 fn node_command() -> String {
-    std::env::var("STILL2RIG_PSD_NODE")
-        .ok()
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| "node".to_string())
+    if let Ok(node) = std::env::var("STILL2RIG_PSD_NODE") {
+        if !node.is_empty() {
+            return node;
+        }
+    }
+    if let Some(root) = RESOURCE_ROOT.get() {
+        for candidate in [root.join("node.exe"), root.join("binaries").join("node.exe")] {
+            if candidate.is_file() {
+                return candidate.display().to_string();
+            }
+        }
+    }
+    "node".to_string()
 }
 
 fn run_node(args: &[String]) -> Result<CliOutput, String> {
@@ -380,18 +399,36 @@ pub fn run() {
                 }
             }
         })
-        .setup(|_app| {
-            // 最小疎通の実証ログ: アプリ起動時に既存 CLI へ到達できることを確認する。
-            // （STEP 2-1C の疎通プローブ。GUI ボタンの自動操作は STEP 3 の E2E で検証）
-            match run_cli(vec!["self-test".to_string()]) {
-                Ok(output) => {
-                    let first_line = output.stdout.lines().next().unwrap_or("").trim();
-                    println!(
-                        "[boot-probe] self-test exit_code={} first_line={}",
-                        output.exit_code, first_line
-                    );
+        .setup(|app| {
+            // リリースビルドでは、同梱したリソースディレクトリ（JSソース群）を
+            // プロジェクトルートとして使う。開発・テストでは設定しない。
+            if !cfg!(debug_assertions) {
+                if let Ok(dir) = app.path().resource_dir() {
+                    // resource_dir() は Windows で `\\?\` プレフィックスを返す場合がある。
+                    // Node.js の argv が解釈できないため、除去してから保持する。
+                    let text = dir.to_string_lossy();
+                    let cleaned = text
+                        .strip_prefix(r"\\?\")
+                        .unwrap_or(&text)
+                        .to_string();
+                    let _ = RESOURCE_ROOT.set(PathBuf::from(cleaned));
                 }
-                Err(error) => println!("[boot-probe] self-test failed: {error}"),
+            }
+            // boot-probe（開発・検証用ログ）: リリース版では実行しない。
+            // （リリース版は GUI のフロントが自己診断を実行する）
+            #[cfg(debug_assertions)]
+            {
+                match run_cli(vec!["self-test".to_string()]) {
+                    Ok(output) => {
+                        let first_line = output.stdout.lines().next().unwrap_or("").trim();
+                        let first_err = output.stderr.lines().next().unwrap_or("").trim();
+                        println!(
+                            "[boot-probe] self-test exit_code={} first_line={} first_err={}",
+                            output.exit_code, first_line, first_err
+                        );
+                    }
+                    Err(error) => println!("[boot-probe] self-test failed: {error}"),
+                }
             }
             Ok(())
         })

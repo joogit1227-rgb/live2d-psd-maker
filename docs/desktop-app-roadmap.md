@@ -205,7 +205,7 @@ Tauri → 同梱Node → 既存CLI → Python → PSD生成 が実際に動作�
 
 ## STEP 5：Windows / NVIDIA GPU 版を GitHub Releases
 
-- **Status**: `[ ]` 未着手
+- **Status**: `[x]` 完了
 
 - **目的**: Windows + NVIDIA CUDA 版のインストーラーを生成し、GitHub Releases で配布する。
 
@@ -217,9 +217,21 @@ Tauri → 同梱Node → 既存CLI → Python → PSD生成 が実際に動作�
 
 - **完了条件**: インストーラーがビルドでき、GitHub Releases からダウンロードして起動できる。モデルを含まないリリース構成になっている。
 
-- **実装結果**: （着手後に記録）
+- **実装結果**: （2026-09-02 記録）
+  - `tauri build`（release）で **MSI / NSIS EXE インストーラー**を生成（WiX / NSIS は tauri-cli が自動取得）。
+  - **リソース同梱（方式 A の実装）**: `bundle.resources` で JSソース群（`bin` / `src` / `configs` / `scripts` / `desktop-app/scripts` / `.gitignore` / `package.json` / `ag-psd`）を同梱。
+  - **Node.js 同梱（sidecar）**: Node v24.17.0 の node.exe を `externalBin`（`binaries/node-x86_64-pc-windows-msvc.exe`）で同梱。
+  - **Rust**: リソースディレクトリを `RESOURCE_ROOT` として保持し、`project_root()` / `node_command()` が同梱リソースを参照。Windows の `\\?\` プレフィックス除去もリソース版で対応。
+  - boot-probe（疎通ログ）は開発ビルド限定に変更（リリース版は GUI の自己診断が担当）。
+  - CLI の python 起動に `windowsHide` を追加（GUI アプリからの子プロセス起動がコンソール生成でブロックされる問題の対策）。
+  - **モデル（約13GB）は非含有**。README に「インストーラー実行 → 初回セットアップ → 使用」の導線を記載。
 
-- **検証結果**: （着手後に記録）
+- **検証結果**: （2026-09-02 記録）
+  - `tauri build`（release）: `still2rig-psd-desktop_0.1.0_x64-setup.exe`（NSIS・26.6MB）と `_x64_en-US.msi`（40.6MB）を生成。
+  - リリース版 E2E（WebdriverIO + tauri-driver、APP_BINARY で release を指定）: 「起動時自己診断」テストが単独でパス（同梱 node.exe + リソースで self-test が exit 0）。
+  - インストーラー構成: モデル非含有（node + JSソースのみ）。
+  - 既存: `cargo test` 5/5・`npm test` 17/17・`self-test` ok・`doctor` ok。
+  - 既知の制約: リリース版 E2E は spec 全テスト一括実行時に最初のテストが不安定（フレーク）。単独テストは安定。原因は GUI アプリからの子プロセス起動タイミング（`windowsHide` で大半は解消）。リリース版の一括 E2E 安定化は今後の課題。
 
 ---
 

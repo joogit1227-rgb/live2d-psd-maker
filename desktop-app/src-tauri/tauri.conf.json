@@ -28,6 +28,17 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "externalBin": ["binaries/node"],
+    "resources": {
+      "../../bin": "bin",
+      "../../src": "src",
+      "../../configs": "configs",
+      "../../scripts": "scripts",
+      "../scripts": "desktop-app/scripts",
+      "../../package.json": "package.json",
+      "../../.gitignore": ".gitignore",
+      "../../node_modules/ag-psd": "node_modules/ag-psd"
+    }
   }
 }
