@@ -1,0 +1,182 @@
+# Still2Rig PSD デスクトップアプリ化ロードマップ
+
+既存の「Live2D ローカル化ロードマップ」（`docs/live2d-local-roadmap.md`）とは目的が異なるため、別ファイルとして管理する。
+本ロードマップは、CLI 中心の現行構成を Tauri デスクトップアプリへ移行し、GitHub Releases で配布するまでの計画である。
+
+## 全体方針
+
+- 配布は GitHub（ソース + GitHub Releases のインストーラー）
+- モデル（LayerDiff3D 約10GB + Marigold 約3GB）は同梱しない（自動DL / 手動DL の両対応）
+- 対象 OS は **Windows + NVIDIA GPU（CUDA）のみ**（現行 See-through は `device='cuda'` 明示のため）
+- macOS は See-through が MPS で実機確認できた場合のみ対応（本計画では対象外）
+- 既存 Node.js 処理（`src/*.mjs`）と Python（See-through）を「最大限そのまま再利用」する
+- 進捗は「ステージ表示」を基本とし、疑似進捗（%）は行わない
+
+## Node バックエンドの配布方式（比較）
+
+| 方式 | 構成 |
+|---|---|
+| A. Node runtime + JSソース同梱 | Node を同梱し、Tauri から child process で `src/cli.mjs` を起動 |
+| B. Node単一exe sidecar | Node 側を単一実行ファイル化して Tauri sidecar として配布 |
+| C. Rust移植 | `psd.mjs` / `qa.mjs` / `ag-psd` 周辺まで Rust へ移植 |
+
+- **最初は A（Node runtime + JSソース同梱）で最小疎通実証する**。
+  単一 exe 化は ESM・動的ファイル参照・ag-psd・Python 参照で新たな問題が出る可能性があるため後回し。
+- 将来 Node → Rust に置き換えても Tauri UI 側がほぼ無変更で済むよう、機械向けの通信契約（JSONL）を定義する。
+
+## 最重要の最初の関門
+
+Tauri → 同梱Node → 既存CLI → Python → PSD生成 が実際に動作することの確認。
+「Tauri が起動した」ではなく、**インストールされた Tauri アプリから同梱 Node を経由して既存の PSD 生成まで到達できるか**を、最小の疎通試験で先に潰す。
+
+---
+
+## STEP 1：コード整理・必要箇所だけ日本語コメント
+
+- **Status**: `[ ]` 未着手
+
+- **目的**: 既存コードの構造を、これから Tauri 化に着手する人が理解しやすくする。機能変更は行わない。
+
+- **実装内容**: `src/*.mjs`・`scripts/*.py`・`webui/src/*.ts`（主要分）に、意味のある箇所だけ日本語コメントを追加。コメント対象は次に絞る（自明コメントは付けない）:
+  - なぜその処理が必要か
+  - セキュリティ境界（ハッシュ検証・パストラバーサル防止・localhost 限定）
+  - データ形式の前提（`raw/imported` の構造、`layer-edits.json` の規約 など）
+  - 一見不要に見える処理（PSD ラウンドトリップ検証 など）
+  - See-through との互換性維持（`run-manifest.json` 契約、ピン留めリビジョン）
+  - PSD レイヤー順の理由（body → neck → face → front hair）
+
+- **完了条件**: 主要ファイルに必要箇所の日本語コメントが追加され、機能変更が一切ない。`npm test` / `self-test` / `doctor` / 既存 WebUI QA がすべて従来どおり成功する。
+
+- **実装結果**: （着手後に記録）
+
+- **検証結果**: （着手後に記録）
+
+---
+
+## STEP 2-1：Node / Python / See-through の配布・起動方式を調査・最小疎通実証
+
+- **Status**: `[ ]` 未着手
+
+- **目的**: Tauri（Rust）から既存の Node.js 処理と Python（See-through）を実際に呼び出せるか、その配布・起動方式を実コードから確定する。
+
+- **実装内容**:
+  - 2-1A Node バックエンド配布方式の調査・比較（A/B/C の3方式）
+  - 2-1B Python / torch / CUDA / See-through 実行環境の配布方式（v0.x は利用者用意で可）
+  - 2-1C 最小疎通試験: 最小 Tauri から `Tauri → 同梱Node → 既存CLI → 既存Python` で既存 PSD 生成まで到達できることを実証
+
+- **完了条件**: Node / Python / See-through の配布・起動方式が決定され、最小 Tauri アプリから同梱 Node 経由で既存 PSD 生成まで到達できる。
+
+- **実装結果**: （着手後に記録）
+
+- **検証結果**: （着手後に記録）
+
+---
+
+## STEP 2-2：正式な Tauri 化（JSONL 通信契約・実行制御）
+
+- **Status**: `[ ]` 未着手
+
+- **目的**: 人間向けログの解析に依存しない機械向け通信契約を Tauri ↔ Node 間に定義し、キャンセル等の実行制御を備えた正式なデスクトップ UI を実装する。
+
+- **実装内容**:
+  - 通信契約（機械向け）: stdout=JSON Lines、stderr=診断ログ、終了コード=成功/失敗
+    - `{"type":"stage","stage":"model_loading"}` / `{"type":"warning","message":"..."}` / `{"type":"result","jobDir":"...","psd":"..."}`
+  - 実行制御: キャンセル / アプリ終了時の子プロセス停止 / 二重実行防止 / 異常終了の捕捉 / ログ保存
+  - 進捗はステージ表示（モデル読込中 → レイヤー分離中 → 深度推定中 → パーツ抽出中 → PSD作成中）
+  - 正確な % は将来課題として、Python 側の JSONL イベント追加で検討
+
+- **完了条件**: 通信契約が実装され、キャンセル・子プロセス停止・二重実行防止が動作し、将来 Node → Rust に置き換えても UI 側がほぼ無変更で済む構造になっている。
+
+- **実装結果**: （着手後に記録）
+
+- **検証結果**: （着手後に記録）
+
+---
+
+## STEP 3：WebdriverIO E2E + UI 改善
+
+- **Status**: `[ ]` 未着手
+
+- **目的**: デスクトップアプリとしての E2E テストを整備し、初見のユーザーが使える日本語 UI に仕上げる。
+
+- **実装内容**:
+  - E2E は **WebdriverIO + @wdio/tauri-service**（Tauri v2 推奨）
+  - WebUI 単体は既存 Playwright `run-qa.mjs` を維持、Tauri アプリ E2E は WebdriverIO で新規
+  - 推論は `--from-layers` / 合成フィクスチャで代替（30分の GPU 推論は流さない）
+  - エラー系（モデル未配置・画像不正・推論失敗）の表示確認
+  - UI 改善: 日本語 UI・導線・レイアウト、Anime2.5 レンダラの扱い決定
+
+- **完了条件**: Tauri アプリ E2E が WebdriverIO で実行でき、主要フローが通る。日本語 UI が整備され、エラー系の表示が確認できる。
+
+- **実装結果**: （着手後に記録）
+
+- **検証結果**: （着手後に記録）
+
+---
+
+## STEP 4：モデル管理・初回セットアップ
+
+- **Status**: `[ ]` 未着手
+
+- **目的**: 13GB のモデルをアプリから扱いやすくし、Python/CUDA 環境と合わせて初回セットアップを提供する。
+
+- **実装内容**:
+  - 配置先は Tauri の AppData ディレクトリ配下:
+    ```
+    Still2Rig/
+    ├─ models/huggingface/   ← HF_HOME をここへ
+    ├─ models/manifest.json  ← モデル名・revision・取得日時・必要ファイル・検証結果
+    ├─ jobs/ / logs/ / settings.json
+    ```
+  - 自動型: 「モデルをダウンロード」ボタン → LayerDiff3D + Marigold → 進捗 → 配置 + リビジョン検証
+  - 手動型: 事前DLして配置 → 起動時に検出、無ければ案内
+  - Python 環境（torch/CUDA）の案内を初回セットアップ画面で表示（v0.x は利用者用意を前提）
+  - モデル weight の再配布条件は別途確認（GitHub Releases に置かない方針は確定）
+
+- **完了条件**: モデルの自動DL / 手動DL の両方が動作し、リビジョン検証ができる。初回セットアップ画面で Python/CUDA/モデルの状態を案内できる。
+
+- **実装結果**: （着手後に記録）
+
+- **検証結果**: （着手後に記録）
+
+---
+
+## STEP 5：Windows / NVIDIA GPU 版を GitHub Releases
+
+- **Status**: `[ ]` 未着手
+
+- **目的**: Windows + NVIDIA CUDA 版のインストーラーを生成し、GitHub Releases で配布する。
+
+- **実装内容**:
+  - `tauri build` で `.msi` / `.exe` を生成
+  - GitHub Releases にアップロード（モデルは含めない）
+  - README に「インストーラー実行 → 初回セットアップ → 使用」の導線を明記
+  - macOS は対象外（MPS で実機確認できた場合のみ将来対応）
+
+- **完了条件**: インストーラーがビルドでき、GitHub Releases からダウンロードして起動できる。モデルを含まないリリース構成になっている。
+
+- **実装結果**: （着手後に記録）
+
+- **検証結果**: （着手後に記録）
+
+---
+
+## 実施順サマリ
+
+1. STEP 1（コード整理・コメント）
+2. STEP 2-1（配布・起動方式調査 → 最小疎通実証）
+3. STEP 2-2（正式 Tauri 化：JSONL 通信・キャンセル・ログ）
+4. STEP 3（WebdriverIO E2E + UI 改善）
+5. STEP 4（モデル管理・初回セットアップ）
+6. STEP 5（Windows/NVIDIA Release）
+
+## コミット方針
+
+STEP ごとに Git コミットを分ける（コミットメッセージ案）:
+
+- `step1: document core pipeline`
+- `step2-1: prove tauri-node-python bridge`
+- `step2-2: add desktop backend protocol`
+- `step3: desktop e2e and ui`
+- `step4: model management`
+- `step5: release packaging`

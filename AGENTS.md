@@ -1,29 +1,40 @@
 # Still2Rig PSD agent guide
 
+## Read first
+
+Before doing any work, read these to understand the current state and next steps:
+
+- `docs/handoff.md` - current development state, completed features, and NEXT ACTION
+- `docs/live2d-local-roadmap.md` - Live2D PSD local pipeline roadmap (all phases complete)
+- `docs/desktop-app-roadmap.md` - Tauri desktop app roadmap (planned)
+
+Do not copy the plan bodies into this file; refer to the docs directly.
+
 Treat this folder as a future public repository.
 
 ## Operating rules
 
-- Use `npm run still2rig-psd -- ...` for job creation, Colab cells, import, PSD
-  assembly, and QA. Do not replace manifest-backed steps with scratch scripts.
-- Keep source images, Colab bundles, PSDs, contact sheets, tokens, logs, and
-  generated cells under the ignored `.still2rig-psd/` directory.
-- Never add API keys, cookies, Google account details, personal images, chat
-  transcripts, local absolute paths, or model weights to tracked files.
+- Use `npm run still2rig-psd -- ...` for job creation, local See-through runs,
+  PSD assembly, and QA. Do not replace manifest-backed steps with scratch
+  scripts.
+- Keep source images, See-through results, PSDs, contact sheets, logs, and
+  generated runs under the ignored `.still2rig-psd/` directory.
+- Never add API keys, cookies, personal images, chat transcripts, local absolute
+  paths, or model weights to tracked files.
 - Do not run `git init`, commit, push, publish a package, or create a release
   unless the user explicitly asks for that separate action.
-- Do not change `~/.codex/config.toml`. This project uses its own trusted
-  `.codex/config.toml`.
 
-## Google Colab
+## Local See-through execution
 
 - Use the repository skill at `.agents/skills/still2rig-psd/SKILL.md`.
-- Use Colab MCP Go only. Never use Chrome control, browser automation, or
-  Computer Use for this workflow.
-- The user chooses the Chrome profile, signs in, approves the MCP connection,
-  and selects the L4 runtime.
-- Never disconnect or delete the user's runtime unless the user explicitly
-  requests that action in the current turn.
+- Inference runs entirely on this machine through the pinned See-through
+  checkout under `.still2rig-psd/see-through` with the venv at
+  `.still2rig-psd/see-venv`. Verify the pinned revision before each run.
+- `run JOB --backend local` is a long GPU task (several tens of minutes at
+  1280px). Announce it before starting and let it finish; stop and report on
+  input-hash mismatch, environment problems, or a missing output PSD.
+- Do not lower the quality claims when tuning resolution or group offload;
+  report what the QA report actually shows.
 
 ## Quality claims
 
@@ -54,3 +65,4 @@ Treat this folder as a future public repository.
   「上級パラメーター」 and 「最初の値に戻す」 over 「既定値へ戻す」.
 - When changing visible wording, review nearby labels for the same problem and
   verify the rendered screen before reporting completion.
+
