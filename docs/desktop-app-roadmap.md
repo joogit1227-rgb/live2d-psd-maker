@@ -33,7 +33,7 @@ Tauri → 同梱Node → 既存CLI → Python → PSD生成 が実際に動作�
 
 ## STEP 1：コード整理・必要箇所だけ日本語コメント
 
-- **Status**: `[ ]` 未着手
+- **Status**: `[x]` 完了
 
 - **目的**: 既存コードの構造を、これから Tauri 化に着手する人が理解しやすくする。機能変更は行わない。
 
@@ -47,15 +47,20 @@ Tauri → 同梱Node → 既存CLI → Python → PSD生成 が実際に動作�
 
 - **完了条件**: 主要ファイルに必要箇所の日本語コメントが追加され、機能変更が一切ない。`npm test` / `self-test` / `doctor` / 既存 WebUI QA がすべて従来どおり成功する。
 
-- **実装結果**: （着手後に記録）
+- **実装結果**: （2026-09-02 記録）
+  - `src/*.mjs`・`scripts/*.py`・`webui/src/*.ts`・`webui/vite.config.mjs` の16ファイルへ、意味のある箇所のみ日本語コメントを追加（111行追加・0削除・機能変更なし）。
+  - コメント対象: なぜ必要か、セキュリティ境界（ハッシュ検証・パストラバーサル防止・localhost限定）、データ形式の前提（`run-manifest.json` / `layer-edits.json`）、一見不要に見える処理（PSDラウンドトリップ検証）、See-through互換、PSDレイヤー順の理由。
 
-- **検証結果**: （着手後に記録）
+- **検証結果**: （2026-09-02 記録）
+  - `npm test` 17/17・`self-test` 11項目・`doctor` ok。
+  - WebUI `typecheck`（tsc）+ `vite build` 成功、Playwright QA 33/33（pass=true、failures=0）。
+  - Python `py_compile` 3スクリプト OK。
 
 ---
 
 ## STEP 2-1：Node / Python / See-through の配布・起動方式を調査・最小疎通実証
 
-- **Status**: `[ ]` 未着手
+- **Status**: `[x]` 完了
 
 - **目的**: Tauri（Rust）から既存の Node.js 処理と Python（See-through）を実際に呼び出せるか、その配布・起動方式を実コードから確定する。
 
@@ -66,9 +71,26 @@ Tauri → 同梱Node → 既存CLI → Python → PSD生成 が実際に動作�
 
 - **完了条件**: Node / Python / See-through の配布・起動方式が決定され、最小 Tauri アプリから同梱 Node 経由で既存 PSD 生成まで到達できる。
 
-- **実装結果**: （着手後に記録）
+- **実装結果**: （2026-09-02 記録）
+  - **2-1A（Node 配布方式）: 方式 A（Node runtime + JSソース同梱）を採用**。
+    - node.exe を Tauri の sidecar（`bundle.externalBin`）として同梱し、JSソース（`bin/`・`src/`・`configs/`・`scripts/`）をリソースとして展開する方針。
+    - 方式 B（Node 単一exe）は ESM・`import.meta.url` 基準の動的パス解決・Python の subprocess spawn との相性リスクが大きく、方式 C（Rust 移植）は工数が大きいため、どちらも後回し。
+  - **2-1B（Python 配布方式）: v0.x は同梱せず利用者用意**。
+    - torch+cu128 のサイズ（モデルと合わせて十数GB）から、Python 実行環境の同梱は不現実的。
+    - 候補（python-build-standalone / embeddable package + cu128 wheels）は調査のみとし、初回セットアップ画面での案内・DL は STEP 4 で実装。
+  - **2-1C（最小疎通実証）: `desktop-app/` に最小 Tauri v2 アプリを実装**。
+    - Rust コマンド `run_cli`（既存 CLI `bin/still2rig-psd.mjs` を Node で spawn）と `run_sample`（サンプルレイヤー生成 → prepare → finalize で PSD 生成）を実装。
+    - Node のパスは環境変数 `STILL2RIG_PSD_NODE`、リポジトリルートは `STILL2RIG_PSD_ROOT`（未指定時は `src-tauri` の2つ上）で解決。同梱 sidecar への差し替え点を分離。
+    - 起動時の疎通プローブ（`[boot-probe] self-test`）を `tauri::Builder::setup` に追加。
+    - Windows の `fs::canonicalize` が付与する `\\?\` 拡張パスを Node の argv が解釈できない問題を発見・解決（`project_root()` で除去）。
 
-- **検証結果**: （着手後に記録）
+- **検証結果**: （2026-09-02 記録）
+  - `cargo test`（`desktop-app/src-tauri`）: **2/2 パス**
+    - `node_cli_reaches_node_and_python` — `self-test`（Node 到達）と `doctor`（Python 到達）が exit code 0。
+    - `node_cli_generates_psd_from_sample_layers` — `prepare` → `finalize --from-layers` で既存 PSD 生成まで到達（出力ファイル確認）。
+  - `npm run desktop:dev`（`tauri dev`）: ウィンドウ「Still2Rig PSD（ローカル変換）」が開き、起動ログに `[boot-probe] self-test exit_code=0` を確認。
+  - 既存パイプラインへの影響なし（`npm test` / `self-test` / `doctor` は従来どおり成功）。
+  - 備考: 同梱 Node（sidecar）のバンドル実装は STEP 2-2 以降で行う。今回の疎通は dev 環境の PATH 上の Node を使用。
 
 ---
 

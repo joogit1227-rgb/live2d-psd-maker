@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="stylesheet" href="styles.css" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Still2Rig PSD（ローカル変換）</title>
+    <script type="module" src="/main.js" defer></script>
+  </head>
+
+  <body>
+    <main class="container">
+      <h1>Still2Rig PSD</h1>
+      <p class="hint">
+        1枚のキャラクター画像から Live2D 用 PSD を作るローカル変換ツールの最小疎通版です。
+        デスクトップアプリから既存の変換処理（Node.js・Python）が呼べることと、
+        サンプル画像で PSD が生成できることを確認できます。
+      </p>
+
+      <section class="actions">
+        <button id="btn-self-test" type="button">自己診断</button>
+        <button id="btn-doctor" type="button">環境確認</button>
+        <button id="btn-sample" type="button">サンプルPSD生成</button>
+      </section>
+
+      <section class="output">
+        <div id="status" class="status">待機中</div>
+        <pre id="result"></pre>
+      </section>
+    </main>
+  </body>
+</html>

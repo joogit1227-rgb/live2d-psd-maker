@@ -1,0 +1,23 @@
+[package]
+name = "still2rig-psd-desktop"
+version = "0.1.0"
+description = "Still2Rig PSD デスクトップアプリ: Tauri から既存の Node.js CLI と Python 処理を呼び出す"
+authors = ["Still2Rig PSD contributors"]
+edition = "2021"
+
+# lib 名に `_lib` サフィックスを付けるのは、Windows で lib と bin の名前が
+# 衝突しないようにするため（https://github.com/rust-lang/cargo/issues/8519）。
+[lib]
+name = "still2rig_psd_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+# tauri-build が tauri.conf.json・capabilities・アイコンをビルド成果物へ組み込む。
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# tauri 本体（WebView2 ウィンドウ・IPC・コマンド）。フロントは素の HTML/JS。
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
