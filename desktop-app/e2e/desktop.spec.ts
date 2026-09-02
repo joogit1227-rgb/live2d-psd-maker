@@ -98,4 +98,26 @@ describe("Still2Rig PSD デスクトップアプリ（E2E）", () => {
       expect(output.exit_code).not.toBe(0);
     }
   });
+
+  it("環境の状態: Python / 変換エンジン / モデルの状態が表示される", async () => {
+    const python = await $("#setup-python");
+    await python.waitForExist({ timeout: 20000 });
+    await browser.waitUntil(
+      async () => {
+        const text = await python.getText();
+        return text.includes("利用できます") || text.includes("見つかりません");
+      },
+      { timeout: 60000, timeoutMsg: "環境の状態が更新されない" },
+    );
+    expect(await python.getText()).toContain("利用できます");
+
+    const engine = await $("#setup-engine");
+    expect(await engine.getText()).toContain("変換エンジン");
+
+    const layer = await $("#setup-model-layerdiff3d");
+    expect(await layer.getText()).toContain("レイヤー分離モデル");
+
+    const summary = await $("#setup-summary");
+    expect(await summary.getText()).toContain("すべて利用できる状態です");
+  });
 });

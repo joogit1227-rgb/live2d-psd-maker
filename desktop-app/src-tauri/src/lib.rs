@@ -321,6 +321,48 @@ fn cancel_pipeline(state: State<'_, PipelineState>) -> Result<(), String> {
     Ok(())
 }
 
+/// 初回セットアップ用の状態確認。
+/// 既存 CLI の doctor（Python / torch / See-through）と、モデル状態（LayerDiff3D / Marigold）を
+/// 1つの JSON にまとめて返す。フロントはこれを表示して案内する。
+#[tauri::command]
+fn setup_status() -> Result<serde_json::Value, String> {
+    let parse = |output: &CliOutput| -> serde_json::Value {
+        serde_json::from_str(&output.stdout).unwrap_or_else(|_| {
+            serde_json::json!({
+                "ok": false,
+                "error": format!("CLI の出力を解析できませんでした（exit_code={}）", output.exit_code),
+            })
+        })
+    };
+
+    let doctor = run_cli(vec!["doctor".to_string(), "--json".to_string()])?;
+    let models = run_cli(vec!["models".to_string(), "status".to_string()])?;
+    Ok(serde_json::json!({
+        "doctor": parse(&doctor),
+        "models": parse(&models),
+    }))
+}
+
+/// モデル（LayerDiff3D / Marigold）を不足分だけダウンロードする。
+/// 進捗は JSONL イベント（pipeline-event）として UI へ送信される。
+#[tauri::command]
+async fn download_models(
+    app: AppHandle,
+    state: State<'_, PipelineState>,
+) -> Result<serde_json::Value, String> {
+    let root = project_root()?;
+    let script = root.join("bin").join("still2rig-psd.mjs");
+    if !script.is_file() {
+        return Err(format!("CLI スクリプトが見つかりません: {}", script.display()));
+    }
+    let args = vec![
+        "models".to_string(),
+        "download".to_string(),
+        "--jsonl".to_string(),
+    ];
+    spawn_pipeline(&app, &state, &script, &args).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -358,7 +400,9 @@ pub fn run() {
             run_sample,
             run_pipeline,
             run_sample_pipeline,
-            cancel_pipeline
+            cancel_pipeline,
+            setup_status,
+            download_models
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -559,6 +603,24 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn setup_status_reports_environment_and_models() {
+        // 初回セットアップ用の状態確認（doctor + モデル状態）が、
+        // Python / 変換エンジン / モデル2種の状態を返すことを確認する（STEP 4）。
+        let status = setup_status().expect("setup_status に失敗");
+        assert_eq!(status["doctor"]["ok"], true, "doctor が失敗: {status}");
+        assert_eq!(status["models"]["ok"], true, "モデル状態が異常: {status}");
+        let models = status["models"]["models"].as_array().expect("models 配列");
+        assert!(
+            models.iter().any(|model| model["id"] == "layerdiff3d"),
+            "layerdiff3d が見つからない: {status}"
+        );
+        assert!(
+            models.iter().any(|model| model["id"] == "marigold"),
+            "marigold が見つからない: {status}"
+        );
     }
 }
 

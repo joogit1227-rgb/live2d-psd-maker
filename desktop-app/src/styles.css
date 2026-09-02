@@ -124,3 +124,30 @@ pre {
   }
 }
 
+.setup {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  border-top: 1px solid #ddd;
+  padding-top: 1rem;
+}
+
+.setup h2 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.setup-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.status.ok {
+  background: #d8f0dc;
+  color: #1a6b2a;
+}
+

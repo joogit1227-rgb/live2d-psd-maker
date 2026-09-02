@@ -36,6 +36,17 @@ stdout に JSON Lines として出力される。
 Rust 側（`run_pipeline`）が1行ずつ読み、`pipeline-event` として UI へ送る。
 実行中はキャンセル可能（`cancel_pipeline`）。受信ログは `.still2rig-psd/desktop-logs/` に保存される。
 
+## モデルと環境の状態（STEP 4）
+
+起動時に「環境の状態」セクションで、Python / 変換エンジン（See-through）/ モデル
+（LayerDiff3D・Marigold）の状態を確認できる。不足があれば
+「モデルをダウンロード」ボタンで不足分だけ取得する（DL 済みなら差分なしで完了）。
+
+- モデル定義: `configs/models.json`（repoId・期待リビジョン。実機検証済みリビジョンをピン留め）
+- 状態確認 / DL: `scripts/model_status.py`（see-venv の python。huggingface_hub の
+  `scan_cache_dir` / `snapshot_download` を使用）
+- CLI: `node ../bin/still2rig-psd.mjs models status` / `models download`
+
 ## Rust テスト
 
 ```bash

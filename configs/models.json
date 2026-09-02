@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "description": "See-through 実行に必要な HF Hub モデルの定義。revision は実機検証済みリビジョン（DL の再現性と QA 判定に使う）。",
+  "models": [
+    {
+      "id": "layerdiff3d",
+      "name": "LayerDiff3D",
+      "description": "レイヤー分離（LayerDiff3D）の本体モデル。約 10GB。",
+      "repoId": "layerdifforg/seethroughv0.0.2_layerdiff3d",
+      "revision": "966721bb4ef2ddc3af3696862fa10b3f78d9785d"
+    },
+    {
+      "id": "marigold",
+      "name": "Marigold",
+      "description": "深度推定（Marigold）モデル。約 3GB。",
+      "repoId": "24yearsold/seethroughv0.0.1_marigold",
+      "revision": "aa7a892f83ff68d7b09186a405ba08d5d33f770f"
+    }
+  ]
+}

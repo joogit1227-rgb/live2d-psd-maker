@@ -166,7 +166,7 @@ Tauri → 同梱Node → 既存CLI → Python → PSD生成 が実際に動作�
 
 ## STEP 4：モデル管理・初回セットアップ
 
-- **Status**: `[ ]` 未着手
+- **Status**: `[x]` 完了
 
 - **目的**: 13GB のモデルをアプリから扱いやすくし、Python/CUDA 環境と合わせて初回セットアップを提供する。
 
@@ -185,9 +185,21 @@ Tauri → 同梱Node → 既存CLI → Python → PSD生成 が実際に動作�
 
 - **完了条件**: モデルの自動DL / 手動DL の両方が動作し、リビジョン検証ができる。初回セットアップ画面で Python/CUDA/モデルの状態を案内できる。
 
-- **実装結果**: （着手後に記録）
+- **実装結果**: （2026-09-02 記録）
+  - **モデル定義**: `configs/models.json` に LayerDiff3D / Marigold の repoId・期待リビジョンを定義（実機検証済みリビジョンをピン留め）。
+  - **モデル状態チェック / DL**: `scripts/model_status.py` を新設。huggingface_hub の scan_cache_dir（有無・リビジョン・サイズ）と snapshot_download（不足分のみ DL）を使用。see-venv の python で実行。
+  - **CLI**: `models status` / `models download [--jsonl]` コマンドを追加（`src/cli.mjs`）。
+  - **Tauri**: `setup_status`（doctor + モデル状態を1つの JSON で返す）と `download_models`（JSONL 進捗付き DL）コマンドを追加。
+  - **初回セットアップ画面**: フロントに「環境の状態」セクションを追加。Python / 変換エンジン（See-through）/ モデル2種の状態を案内し、「モデルをダウンロード」ボタンで自動DL（不足分のみ）。
+  - リビジョン検証: キャッシュの main リビジョンと期待リビジョンの一致を判定（ok フィールド）。
+  - 手動DL: 事前にモデルを配置すれば scan_cache_dir が起動時に検出する（手動型に対応）。
+  - 備考: モデルは See-through 実行と整合する HF キャッシュ（~/.cache/huggingface）を管理対象とした。AppData 配下への HF_HOME 移行はモデル再DL（約13GB）を伴うため、配布（STEP 5）時の課題として残す。
 
-- **検証結果**: （着手後に記録）
+- **検証結果**: （2026-09-02 記録）
+  - `cargo test` 5/5・E2E（WebdriverIO）5/5 パス（「環境の状態」表示テストを含む）。
+  - CLI `models status`: LayerDiff3D（約10GB）・Marigold（約3GB）が present / リビジョン一致で ok。
+  - `models download --jsonl`: JSONL イベント（stage → model → result）を出力し、DL済み環境では差分なしで完了。
+  - 既存パイプライン: `npm test` 17/17・`self-test` ok・`doctor` ok。
 
 ---
 

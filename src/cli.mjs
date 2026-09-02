@@ -28,6 +28,8 @@ Usage:
   still2rig-psd repair JOB [--from-psd FILE | --from-layers DIR] [--contract anime25|live2d] [--expressions DIR] [--layer-overrides DIR] [--preview-placeholders] [--jsonl]
   still2rig-psd split-lr JOB --layer NAME.png [--adopt|--reject]
   still2rig-psd status [JOB] [--json]
+  still2rig-psd models status
+  still2rig-psd models download [--jsonl]
   still2rig-psd self-test
 
 Generated jobs stay under the ignored .still2rig-psd/jobs directory.`;
@@ -336,6 +338,34 @@ function splitLr(jobId, options) {
   };
 }
 
+// See-through モデル（LayerDiff3D / Marigold）の状態確認。
+// huggingface_hub が必要なため see-venv の python で実行する。
+function modelsStatus() {
+  const python = localEnvironment().python;
+  if (!fs.existsSync(python)) {
+    return { ok: false, error: 'See-through venv is not ready (run doctor to check).', models: [] };
+  }
+  const stdout = runPython(
+    'model_status.py',
+    ['--config', path.join(PROJECT_ROOT, 'configs', 'models.json'), '--mode', 'status'],
+    python,
+  );
+  return JSON.parse(stdout);
+}
+
+// モデルのダウンロード（不足分のみ）。--jsonl 時は進捗イベントを JSONL で返す。
+function modelsDownload(options) {
+  const python = localEnvironment().python;
+  if (!fs.existsSync(python)) {
+    const message = 'See-through venv is not ready (run doctor to check).';
+    emitJsonl(options, { type: 'error', message });
+    throw new Error(message);
+  }
+  const args = ['--config', path.join(PROJECT_ROOT, 'configs', 'models.json'), '--mode', 'download'];
+  if (options['jsonl']) args.push('--jsonl');
+  return runPython('model_status.py', args, python);
+}
+
 function selfTest() {
   // 契約（layer-map.json / layer-contract.json）のレイヤー順が、
   // レンダラの描画前提（body が顔より後ろ等）を満たすことを自動検証する。
@@ -392,6 +422,17 @@ export async function main(argv = process.argv.slice(2)) {
     print(splitLr(positional[0], options), options.json);
   } else if (command === 'status') {
     print(positional[0] ? loadJob(positional[0]).manifest : listJobs(), options.json);
+  } else if (command === 'models') {
+    const sub = positional[0];
+    if (sub === 'status') {
+      print(modelsStatus(), true);
+    } else if (sub === 'download') {
+      const stdout = modelsDownload(options);
+      if (options['jsonl']) process.stdout.write(stdout);
+      else print(JSON.parse(stdout), true);
+    } else {
+      throw new Error('Usage: still2rig-psd models status|download');
+    }
   } else if (command === 'self-test') {
     const result = selfTest();
     print(result, true);
