@@ -1,7 +1,7 @@
 ﻿# Handoff: 開発引き継ぎ資料
 
 新しい AI セッションがこのファイルだけで現在地を理解できるようにするための引き継ぎ資料。
-（最終更新: 2026-09-02 夜）
+（最終更新: 2026-09-03）
 
 ## このプロジェクトの目的
 
@@ -14,6 +14,8 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 - 4経路の入力ソース: See-through / 既存PSD（`--from-psd`）/ 透過PNGレイヤー群（`--from-layers`）/ 手動差し替え
 - Live2D 契約（既定）と Anime2.5 互換契約の2契約対応（`--contract live2d|anime25`）
 - 左右分割候補生成（`split-lr --adopt|--reject`、元レイヤー保持）
+- ポーズ分割（DWPose + connected-components、`scripts/pose_split.py`）による腕/脚/足の細分化候補生成と PSD 統合（accept 時のみ細分化・ambiguous 時は粗いレイヤー維持）
+- WebUI でのポーズ分割レビュー（品質状態表示・ArmL/ArmR の「細分化/粗い」切替・`pose-overrides.json` による永続化）
 - 口・閉じ目修復（`repair --expressions` / `--layer-overrides`）
 - WebUI レイヤー編集（表示/非表示・順序・単独表示・必須チェック・元画像比較・PSD再生成）
 - QA ゲート（`productionReady` は構造+表情登録の自動判定）
@@ -129,4 +131,40 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 3. 注意: WebUI での candidate 採用は重い（数日）ので後回し推奨。まず CLI / PSD 契約で完結させる
 ---
 
-NEXT ACTION: ポーズ分割の続き（候補A: layer-contract.json へ UpperArm/Forearm/Hand・Thigh/LowerLeg/Foot を追加して finalize 統合 / 候補B: 別画像での当たり外れ評価）
+## ポーズ分割 正式統合 + WebUI Phase（実装完了 2026-09-03）
+
+### 正式パイプライン統合（feat: integrate pose-guided Live2D layer splitting）
+- `scripts/pose_split.py` を正式スクリプトとして追加（実験コードを scripts/ へ移行・debug 分離）
+- finalize が pose_split を実行し、rig-manifest.json / pose-landmarks.json / candidate PNG を `processed/pose/` に生成
+- `src/psd.mjs` の `expandPoseContract()` で ArmL/ArmR を細分化レイヤーに置換（character-side ごとに UpperArm/Forearm/Hand が全て accepted の場合のみ）
+  - 脚（Thigh/LowerLeg/Foot）は Bottomwear の後に追加（現 layer-contract に粗い脚レイヤーが無いため）
+- 品質状態: accepted / low-confidence / ambiguous / unavailable
+- QA の `bodyBehindFace` を contract 駆動化（粗い Arm でも細分化でも Face より後ろなら正常）
+- candidate は character-side 命名（画像左 = Character Right = *_R）
+
+### WebUI Phase（feat(webui): add pose split review and overrides）
+- pose split の品質状態表示（ジョブの「レイヤー編集」内の「ポーズ分割」パネル）
+- ArmL / ArmR ごとに「自動 / 細分化を使う / 元の Arm を使う」を切替
+  - ambiguous / unavailable の side は「細分化を使う」を強制不可（API が refused を返し粗い Arm を維持）
+- 選択は `processed/pose/pose-overrides.json` に永続化（WebUI 再読み込みでも維持）
+- finalize と WebUI rebuild は `resolvePoseContract()` を共有（override → 自動判定 → 粗い fallback）
+  - rebuildPsd も expandPoseContract を適用するため、再生成で細分化レイヤーが消えない
+- API: `GET /api/jobs/{jobId}/pose` / `POST /api/jobs/{jobId}/pose/choice`（サーバー側検証付き）
+- rig-manifest の candidate に `parent` を追加（腕: UpperArm→Forearm→Hand、脚: Thigh→LowerLeg→Foot）＝将来の Rig Assistant 用（PSD はフラットのまま）
+
+### 現状の制約（将来対応）
+- 脚（Thigh/LowerLeg/Foot）は WebUI では表示のみ。粗い脚レイヤーが layer-contract に無いため coarse/subdivided 切替は未実装
+- candidate 画像のプレビュー、関節ドラッグ編集は未実装
+- PSD はフラット構造のまま（グループ化・階層は rig-manifest の parent で表現、別 Phase）
+- ポリライン再フィット（DWPose 誤検出の補正）は未実装（「怪しかったら粗い Arm を残す」方針で実用）
+
+### 検証済み（既存3ジョブ・新規 See-through なし）
+- normal（convert-1788359564296）: 既定=両腕細分化 / 粗い Arm への切替・復帰 / 重複なし / productionReady=true
+- armbent: accepted 側のみ切替可・ambiguous 側は subdivided 強制不可（refused）
+- overlap: 両腕とも粗い Arm 維持・脚の accepted candidate は利用
+- rebuild 後も PSD layerOrder / QA が正しい・override は再読み込みで維持
+- 回帰: `npm test` 17 pass / `webui tsc --noEmit` exit 0 / `self-test` ok
+
+---
+
+NEXT ACTION: 次 Phase 候補は (1) 脚の coarse/subdivided 切替（layer-contract への粗い脚レイヤー追加が必要）(2) candidate プレビュー・関節編集 (3) 別キャラクター（新規 See-through）での総合検証 (4) Rig Assistant 連携（parent メタデータ活用）
