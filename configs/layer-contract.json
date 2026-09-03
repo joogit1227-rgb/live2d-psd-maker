@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "description": "Live2D Cubism レイヤー契約（移行中）。source は See-through の出力レイヤー名。LR分割候補（-l/-r サフィックス）があれば優先し、無ければ単一レイヤーを使う。Anime2.5 互換の configs/layer-map.json は比較・互換確認用に残す。",
+  "description": "Live2D Cubism レイヤー契約（移行中）。source は See-through の出力レイヤー名。LR分割候補（-l/-r サフィックス）があれば優先し、無ければ単一レイヤーを使う。脚（legwear/footwear）は層定義に無く、pose_split の細分化（Thigh/LowerLeg/Foot）が accepted のときだけ PSD に追加される（scripts/pose_split.py + src/psd.mjs の expandPoseContract が処理）。粗い脚レイヤー（例: LegL/LegR = ['legwear.png']）を追加する場合は expandPoseContract の Bottomwear 分岐を拡張する。Anime2.5 互換の configs/layer-map.json は比較・互換確認用に残す。",
   "layers": [
     { "target": "BackHair", "sources": ["back hair.png"], "required": false },
     { "target": "Bottomwear", "sources": ["bottomwear.png"], "required": false },

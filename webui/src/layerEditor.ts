@@ -302,8 +302,8 @@ export function initLayerEditor(): void {
     }
 
     const legParts = ['Thigh', 'LowerLeg', 'Foot'] as const;
-    const hasLegs = ['L', 'R'].some((side) =>
-      legParts.some((part) => candidateByPart(side as 'L' | 'R', rig)(part)));
+    const legSideHas = (side: 'L' | 'R') => legParts.some((part) => candidateByPart(side, rig)(part));
+    const hasLegs = legSideHas('L') || legSideHas('R');
     if (hasLegs) {
       const legs = document.createElement('div');
       legs.className = 'pose-legs';
@@ -311,15 +311,33 @@ export function initLayerEditor(): void {
       title.className = 'pose-legs-title';
       title.textContent = '脚・足（表示のみ・切り替えは将来対応）';
       legs.append(title);
+      const legStatusNote = document.createElement('span');
+      legStatusNote.className = 'pose-arm-note';
+      legs.append(legStatusNote);
       for (const side of ['L', 'R'] as const) {
         for (const part of legParts) {
           const c = candidateByPart(side, rig)(part);
           const label = `${part}_${side}`;
-          if (c && c.quality === 'accepted') {
+          if (c?.quality === 'accepted') {
             // 脚は切替が無く accepted なら必ず PSD に入る → active。
             legs.append(makeThumb(`${c.target}.png`, label, true));
-          } else {
-            legs.append(makeNoImage(label));
+          } else if (c?.quality === 'unavailable' && part === 'Foot') {
+            // footwear が空 → 靴なし（素足の可能性）。欠落ではなく意図的な状態。
+            const note = document.createElement('figure');
+            note.className = 'pose-thumb pose-thumb-empty';
+            const fig = document.createElement('figcaption');
+            fig.textContent = `${label}: 靴なし（素足の可能性）`;
+            note.append(fig);
+            legs.append(note);
+          } else if (c?.quality === 'low-confidence') {
+            const note = document.createElement('figure');
+            note.className = 'pose-thumb pose-thumb-empty';
+            const fig = document.createElement('figcaption');
+            fig.textContent = `${label}: 低信頼`;
+            note.append(fig);
+            legs.append(note);
+          } else if (c) {
+            legs.append(makeNoImage(`${label}（${POSE_QUALITY_LABEL[c.quality]}）`));
           }
         }
       }

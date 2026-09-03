@@ -159,6 +159,12 @@ export function expandPoseContract(baseContract, rigManifest) {
     }
     if (entry.target === 'Bottomwear') {
       layers.push({ ...entry });
+      // 脚の細分化（Thigh/LowerLeg/Foot）。
+      // 将来の「粗い脚 fallback」: 現在の Live2D layer-contract には粗い脚
+      // レイヤー（legwear.png 単体の target）が無いため、accepted でない side は
+      // 「脚なし」になる。layer-contract に粗い脚 target（例: LegL/LegR =
+      // ['legwear.png']）を追加した場合は、この分岐で「細分化不採用 → 粗い脚を
+      // 残す」ように展開する（sources の 'legwear.png' フォールバックを流用可）。
       for (const side of ['L', 'R']) {
         if (!sideAccepted(side, ['Thigh', 'LowerLeg'])) continue;
         for (const part of ['Thigh', 'LowerLeg']) {
