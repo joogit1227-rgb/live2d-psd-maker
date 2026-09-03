@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 
 import { defineConfig } from 'vite';
 import { buildPsd, applyPoseOverrides, resolveLimbEffective, resolvePoseContract } from '../src/psd.mjs';
+import { normalizeJointEdits } from '../src/poseJoints.mjs';
 import { loadLayerContract, loadLayerMap, writeJson } from '../src/utils.mjs';
 import { localEnvironment } from '../src/local.mjs';
 
@@ -192,10 +193,7 @@ function rebuildPsd(jobRoot, jobId) {
 }
 
 // WebUI で手動調整できる DWPose 関節（COCO 名 = character-side。肩/肘/手首/腰/膝/足首）。
-const EDITABLE_JOINTS = [
-  'l_shoulder', 'r_shoulder', 'l_elbow', 'r_elbow', 'l_wrist', 'r_wrist',
-  'l_hip', 'r_hip', 'l_knee', 'r_knee', 'l_ankle', 'r_ankle',
-];
+// 一覧と検証・正規化は src/poseJoints.mjs に集約（テストと本番で一致させる）。
 
 function readJointEdits(poseRoot) {
   const data = readJson(path.join(poseRoot, 'joint-edits.json'));
@@ -381,16 +379,8 @@ function layersEditorMiddleware(request, response, next) {
         if (!body || typeof body !== 'object' || !body.joints || typeof body.joints !== 'object') {
           throw new Error('Expected { joints: { <name>: { x, y } } }');
         }
-        const joints = {};
-        for (const [name, value] of Object.entries(body.joints)) {
-          if (!EDITABLE_JOINTS.includes(name)) throw new Error(`Unknown joint: ${name}`);
-          const x = Number(value?.x);
-          const y = Number(value?.y);
-          if (!Number.isFinite(x) || !Number.isFinite(y)) {
-            throw new Error(`Joint ${name} needs numeric x/y`);
-          }
-          joints[name] = { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 };
-        }
+        // 検証・正規化は src/poseJoints.mjs に集約（テストと本番で一致させる）。
+        const joints = normalizeJointEdits(body.joints);
         const poseRoot = path.join(jobRoot, 'processed', 'pose');
         fs.mkdirSync(poseRoot, { recursive: true });
         const editsFile = path.join(poseRoot, 'joint-edits.json');
