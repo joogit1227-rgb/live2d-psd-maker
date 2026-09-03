@@ -51,10 +51,64 @@ interface ArmEffective {
 
 type ArmEffectiveMap = Partial<Record<LimbKey, ArmEffective>>;
 
+// DWPose の関節（COCO 名 = character-side。l_* = キャラ左 = 画像右側）。
+interface PoseJoint {
+  x: number;
+  y: number;
+}
+interface PoseLandmarks {
+  joints: Record<string, PoseJoint & { confidence?: number }>;
+}
+type JointEdits = Partial<Record<string, PoseJoint>>;
+
+// 関節編集グループ。COCO 名は character-side（l_* = キャラ左 = 画像右側）。
+// ArmL/LegL（キャラ左）は COCO l_*、ArmR/LegR（キャラ右）は COCO r_* を使う。
+interface JointGroup {
+  key: 'armL' | 'armR' | 'legL' | 'legR';
+  displayName: string;
+  bgLayer: string;
+  joints: Array<{ name: string; label: string }>;
+}
+const JOINT_GROUPS: JointGroup[] = [
+  {
+    key: 'armL', displayName: '左腕（ArmL・キャラの左腕。画像では右側）', bgLayer: 'handwear.png',
+    joints: [
+      { name: 'l_shoulder', label: '肩' },
+      { name: 'l_elbow', label: '肘' },
+      { name: 'l_wrist', label: '手首' },
+    ],
+  },
+  {
+    key: 'armR', displayName: '右腕（ArmR・キャラの右腕。画像では左側）', bgLayer: 'handwear.png',
+    joints: [
+      { name: 'r_shoulder', label: '肩' },
+      { name: 'r_elbow', label: '肘' },
+      { name: 'r_wrist', label: '手首' },
+    ],
+  },
+  {
+    key: 'legL', displayName: '左脚（LegL・キャラの左脚。画像では右側）', bgLayer: 'legwear.png',
+    joints: [
+      { name: 'l_hip', label: '腰' },
+      { name: 'l_knee', label: '膝' },
+      { name: 'l_ankle', label: '足首' },
+    ],
+  },
+  {
+    key: 'legR', displayName: '右脚（LegR・キャラの右脚。画像では左側）', bgLayer: 'legwear.png',
+    joints: [
+      { name: 'r_hip', label: '腰' },
+      { name: 'r_knee', label: '膝' },
+      { name: 'r_ankle', label: '足首' },
+    ],
+  },
+];
+
 interface PoseData {
   rig: { candidates?: PoseCandidate[] } | null;
-  landmarks: unknown;
+  landmarks: PoseLandmarks | null;
   overrides: Partial<Record<LimbKey, ArmChoice>>;
+  jointEdits: JointEdits;
   effective: ArmEffectiveMap;
 }
 
@@ -415,6 +469,44 @@ export function initLayerEditor(): void {
       }
       poseBody.append(row);
     }
+
+    // 分割位置の修正用: 関節位置の調整エディタ（保存 → candidate 再生成へ）。
+    renderJointEditor(data);
+  }
+
+  function renderJointEditor(data: PoseData): void {
+    // 関節調整エディタ本体はモジュール関数 appendJointEditor に分離している。
+    appendJointEditor(poseBody, {
+      data,
+      layerImageUrl,
+      async saveJoints(joints: JointEdits): Promise<boolean> {
+        if (!currentJob) return false;
+        try {
+          await fetchJson(`/api/jobs/${encodeURIComponent(currentJob)}/pose/joints`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ joints }),
+          });
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      async regenerate(): Promise<string | null> {
+        if (!currentJob) return '先に PSD を選択してください';
+        try {
+          const result = await fetchJson<{ build: { productionReady: boolean } }>(
+            `/api/jobs/${encodeURIComponent(currentJob)}/pose/regenerate`,
+            { method: 'POST', headers: { 'Content-Type': 'application/json' } },
+          );
+          await loadPose(currentJob);
+          await loadLayers(currentJob);
+          return result.build.productionReady ? null : '再生成しました（構造の確認が必要です）';
+        } catch (error) {
+          return error instanceof Error ? error.message : '再生成に失敗しました';
+        }
+      },
+    });
   }
 
   async function setArmChoice(arm: LimbKey, value: ArmChoice | null): Promise<void> {
@@ -631,4 +723,284 @@ export function initLayerEditor(): void {
     const jobId = jobIdFromPsdValue(select.value);
     if (jobId) void loadLayers(jobId);
   });
+}
+
+// ===================== 関節位置の調整エディタ（モジュール） =====================
+
+interface JointEditorApi {
+  data: PoseData;
+  layerImageUrl(fileName: string): string;
+  saveJoints(joints: JointEdits): Promise<boolean>;
+  regenerate(): Promise<string | null>;
+}
+
+const JOINT_CANVAS = 640; // 1280px 画像の半分のサイズで表示（座標は 1280 系のまま扱う）
+const JOINT_MODE_LABELS: Record<JointGroup['key'], string> = {
+  armL: '左腕', armR: '右腕', legL: '左脚', legR: '右脚',
+};
+
+/** 関節編集エディタを root に組み立て、画像ロード後にキャンバスへ関節を描画する。 */
+function appendJointEditor(root: HTMLElement, api: JointEditorApi): void {
+  const base = api.data.landmarks?.joints ?? {};
+  if (Object.keys(base).length === 0) return;
+
+  // 編集バッファ。保存済み jointEdits を初期値にし、ドラッグ/数値入力で更新する。
+  const edits: JointEdits = { ...(api.data.jointEdits ?? {}) };
+  const pointOf = (name: string): PoseJoint => {
+    const e = edits[name];
+    return e ? { x: e.x, y: e.y } : { x: base[name]?.x ?? 0, y: base[name]?.y ?? 0 };
+  };
+  const isDirty = (name: string): boolean => {
+    const e = edits[name];
+    const b = base[name];
+    return Boolean(e && b && (e.x !== b.x || e.y !== b.y));
+  };
+  const mk = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string): HTMLElementTagNameMap[K] => {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    return node;
+  };
+
+  const section = mk('div', 'pose-joints');
+  const title = mk('div', 'pose-joints-title');
+  title.textContent = '関節の位置を調整（分割位置の修正）';
+  const desc = mk('p');
+  desc.textContent = '分割の境界は関節（肩・肘・手首・腰・膝・足首）の位置で決まります。画像上の点をドラッグ（または座標を入力）して直し、「調整を保存」してから「保存して再生成」で分割結果へ反映します。';
+  section.append(title, desc);
+
+  // 編集対象（左腕/右腕/左脚/右脚）の切り替え
+  let activeGroup: JointGroup = JOINT_GROUPS[0];
+  const modeWrap = mk('div', 'pose-joints-modes');
+  for (const group of JOINT_GROUPS) {
+    const lab = mk('label');
+    const radio = document.createElement('input');
+    radio.type = 'radio';
+    radio.name = 'pose-joint-group';
+    radio.value = group.key;
+    radio.checked = group.key === activeGroup.key;
+    const text = mk('span');
+    text.textContent = JOINT_MODE_LABELS[group.key];
+    lab.append(radio, text);
+    radio.addEventListener('change', () => {
+      activeGroup = group;
+      loadLayer(group.bgLayer);
+      renderList();
+      draw();
+    });
+    modeWrap.append(lab);
+  }
+
+  const canvas = mk('canvas', 'pose-joints-canvas');
+  canvas.width = JOINT_CANVAS;
+  canvas.height = JOINT_CANVAS;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  // 背景: 元画像 src_img.png + 編集対象レイヤー（handwear/legwear）を半透明で重ねる。
+  const images: { src: HTMLImageElement | null; layer: HTMLImageElement | null } = { src: null, layer: null };
+  function loadLayer(fileName: string): void {
+    const img = new Image();
+    img.onload = () => { images.layer = img; draw(); };
+    img.onerror = () => { images.layer = null; draw(); };
+    img.src = api.layerImageUrl(fileName);
+  }
+  const srcImg = new Image();
+  srcImg.onload = () => { images.src = srcImg; draw(); };
+  srcImg.onerror = () => draw();
+  srcImg.src = api.layerImageUrl('src_img.png');
+  loadLayer(activeGroup.bgLayer);
+
+  const scaleToCanvas = (v: number) => (v / 1280) * JOINT_CANVAS;
+  const draw = (): void => {
+    ctx.clearRect(0, 0, JOINT_CANVAS, JOINT_CANVAS);
+    if (images.src) ctx.drawImage(images.src, 0, 0, JOINT_CANVAS, JOINT_CANVAS);
+    else { ctx.fillStyle = '#0d1117'; ctx.fillRect(0, 0, JOINT_CANVAS, JOINT_CANVAS); }
+    if (images.layer) {
+      ctx.save();
+      ctx.globalAlpha = 0.5;
+      ctx.drawImage(images.layer, 0, 0, JOINT_CANVAS, JOINT_CANVAS);
+      ctx.restore();
+    }
+    const pts = activeGroup.joints.map((j) => ({
+      name: j.name,
+      x: pointOf(j.name).x,
+      y: pointOf(j.name).y,
+      edited: isDirty(j.name),
+    }));
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    pts.forEach((p, i) => {
+      const x = scaleToCanvas(p.x);
+      const y = scaleToCanvas(p.y);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    for (const p of pts) {
+      const x = scaleToCanvas(p.x);
+      const y = scaleToCanvas(p.y);
+      ctx.beginPath();
+      ctx.arc(x, y, 6, 0, Math.PI * 2);
+      ctx.fillStyle = p.edited ? '#ff9f43' : '#4cc9f0';
+      ctx.fill();
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+  };
+  // ---- 座標リスト（数値でも微調整できる） ----
+  const listWrap = mk('div', 'pose-joints-list');
+  function renderList(): void {
+    listWrap.replaceChildren();
+    for (const j of activeGroup.joints) {
+      const p = pointOf(j.name);
+      const row = mk('div', 'pose-joints-row');
+      const name = mk('span');
+      name.className = 'pose-joints-jname';
+      name.textContent = `${JOINT_MODE_LABELS[activeGroup.key]}${j.label}（${j.name}）${isDirty(j.name) ? ' 調整済み' : ''}`;
+      row.append(name);
+      for (const axis of ['x', 'y'] as const) {
+        const lab = mk('label');
+        lab.className = 'pose-joints-xy';
+        const span = mk('span');
+        span.textContent = axis.toUpperCase();
+        const input = document.createElement('input');
+        input.type = 'number';
+        input.step = '1';
+        input.min = '0';
+        input.max = '1279';
+        input.value = String(Math.round(p[axis]));
+        input.addEventListener('change', () => {
+          const value = Number(input.value);
+          if (!Number.isFinite(value)) return;
+          const q = { x: pointOf(j.name).x, y: pointOf(j.name).y };
+          q[axis] = Math.max(0, Math.min(1279, value));
+          edits[j.name] = q;
+          draw();
+          updateButtons();
+        });
+        lab.append(span, input);
+        row.append(lab);
+      }
+      listWrap.append(row);
+    }
+  }
+
+  // ---- キャンバス上のドラッグで関節を動かす ----
+  let dragging: string | null = null;
+  const toImagePoint = (event: PointerEvent): PoseJoint => {
+    const rect = canvas.getBoundingClientRect();
+    const scale = rect.width > 0 ? JOINT_CANVAS / rect.width : 1;
+    const x = (event.clientX - rect.left) * scale;
+    const y = (event.clientY - rect.top) * scale;
+    return { x: Math.max(0, Math.min(1279, (x / JOINT_CANVAS) * 1280)), y: Math.max(0, Math.min(1279, (y / JOINT_CANVAS) * 1280)) };
+  };
+  canvas.addEventListener('pointerdown', (event) => {
+    const p = toImagePoint(event);
+    const hit = activeGroup.joints.find((j) => {
+      const q = pointOf(j.name);
+      const dx = scaleToCanvas(q.x) - scaleToCanvas(p.x);
+      const dy = scaleToCanvas(q.y) - scaleToCanvas(p.y);
+      return Math.hypot(dx, dy) <= 14;
+    });
+    if (!hit) return;
+    dragging = hit.name;
+    canvas.setPointerCapture?.(event.pointerId);
+    canvas.style.cursor = 'grabbing';
+  });
+  canvas.addEventListener('pointermove', (event) => {
+    if (!dragging) return;
+    const p = toImagePoint(event);
+    edits[dragging] = { x: Math.round(p.x), y: Math.round(p.y) };
+    draw();
+    renderList();
+    updateButtons();
+  });
+  const endDrag = (): void => {
+    if (!dragging) return;
+    dragging = null;
+    canvas.style.cursor = 'grab';
+  };
+  canvas.addEventListener('pointerup', endDrag);
+  canvas.addEventListener('pointercancel', endDrag);
+  canvas.style.cursor = 'grab';
+
+  // ---- 保存 / 再生成 ----
+  const status = mk('div', 'pose-joints-status');
+  const actions = mk('div', 'pose-joints-actions');
+  const saveButton = mk('button') as HTMLButtonElement;
+  saveButton.type = 'button';
+  saveButton.textContent = '調整を保存';
+  const regenButton = mk('button') as HTMLButtonElement;
+  regenButton.type = 'button';
+  regenButton.className = 'primary';
+  regenButton.textContent = '保存して再生成';
+  const resetButton = mk('button') as HTMLButtonElement;
+  resetButton.type = 'button';
+  resetButton.textContent = 'この編集を破棄';
+  actions.append(saveButton, regenButton, resetButton);
+
+  const dirtyCount = (): number => JOINT_GROUPS.flatMap((g) => g.joints.map((j) => j.name))
+    .filter((name, index, all) => all.indexOf(name) === index && isDirty(name)).length;
+  const updateButtons = (): void => {
+    const dirty = dirtyCount();
+    saveButton.disabled = dirty === 0;
+    regenButton.disabled = dirty === 0;
+    status.textContent = dirty === 0
+      ? '変更はありません。'
+      : `変更中の関節: ${dirty} 箇所。`;
+  };
+
+  const save = async (): Promise<boolean> => {
+    const dirty: JointEdits = {};
+    for (const group of JOINT_GROUPS) {
+      for (const j of group.joints) if (isDirty(j.name)) dirty[j.name] = { x: pointOf(j.name).x, y: pointOf(j.name).y };
+    }
+    if (Object.keys(dirty).length === 0) return true;
+    status.textContent = '保存しています…';
+    const ok = await api.saveJoints(dirty);
+    if (!ok) {
+      status.textContent = '保存に失敗しました。';
+      return false;
+    }
+    // 保存後も joint-edits は pose-landmarks と異なり続けるため「調整済み」表示は残る
+    // （再生成 or 再読込で消える）。保存結果を updateButtons に上書きされないよう明示する。
+    status.textContent = `保存しました。（変更中の関節: ${dirtyCount()} 箇所）`;
+    return true;
+  };
+
+  resetButton.addEventListener('click', () => {
+    for (const group of JOINT_GROUPS) {
+      for (const j of group.joints) delete edits[j.name];
+    }
+    draw();
+    renderList();
+    updateButtons();
+    status.textContent = '編集を破棄しました。';
+  });
+
+  saveButton.addEventListener('click', () => void save());
+
+  regenButton.addEventListener('click', async () => {
+    regenButton.disabled = true;
+    saveButton.disabled = true;
+    status.textContent = '保存して候補を再生成しています（少し時間がかかります）…';
+    const saved = await save();
+    if (!saved) {
+      regenButton.disabled = false;
+      updateButtons();
+      return;
+    }
+    const message = await api.regenerate();
+    if (message) {
+      regenButton.disabled = false;
+      status.textContent = message;
+    }
+  });
+
+  section.append(modeWrap, canvas, listWrap, actions, status);
+  root.append(section);
+  renderList();
+  updateButtons();
 }

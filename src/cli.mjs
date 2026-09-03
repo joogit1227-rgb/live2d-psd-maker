@@ -186,7 +186,13 @@ function assembleArtifacts({ jobId, root, options, outputPsd, layerDir, reportsR
   if (options['contract'] !== 'anime25') {
     try {
       const poseRoot = path.join(root, 'processed', 'pose');
-      runPython('pose_split.py', ['--job-id', jobId], localEnvironment().python);
+      // 手動修正済みの関節位置（joint-edits.json）があれば candidate 生成に反映する。
+      // 保存された編集は、以後の finalize / repair / rebuild でも pose_split 再実行時に
+      // 自動的に再利用される（WebUI の「再生成」と同一の反映経路）。
+      const poseArgs = ['--job-id', jobId];
+      const jointEditsFile = path.join(poseRoot, 'joint-edits.json');
+      if (fs.existsSync(jointEditsFile)) poseArgs.push('--joints-file', jointEditsFile);
+      runPython('pose_split.py', poseArgs, localEnvironment().python);
       rigManifest = readJson(path.join(poseRoot, 'rig-manifest.json'));
       for (const candidate of rigManifest.candidates || []) {
         if (candidate.quality !== 'accepted') continue;

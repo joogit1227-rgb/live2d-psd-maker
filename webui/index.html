@@ -165,9 +165,6 @@
       .pose-choice { display: flex; gap: 12px; font-size: 12px; color: #dce4f5; }
       .pose-choice label { display: flex; gap: 5px; align-items: center; cursor: pointer; }
       .pose-choice input:disabled + span { opacity: .45; cursor: not-allowed; }
-      .pose-legs { display: grid; gap: 3px; padding: 7px 8px; border: 1px solid #2c3342; border-radius: 6px; background: #1a2130; font-size: 11px; color: #b7c1d8; }
-      .pose-legs-title { font-weight: 700; color: #dce4f5; }
-      .pose-leg-item { display: flex; gap: 6px; align-items: center; }
       .pose-thumbs { display: flex; flex-wrap: wrap; gap: 8px; }
       .pose-thumb { display: grid; gap: 3px; margin: 0; justify-items: center; cursor: pointer; }
       .pose-thumb img { width: 64px; height: 64px; object-fit: contain; border: 2px solid #2b3447; border-radius: 6px; background: #0b0e15; }
@@ -175,9 +172,19 @@
       .pose-thumb figcaption { color: #8f9ab7; font-size: 10px; }
       .pose-thumb-empty { min-width: 64px; min-height: 64px; display: grid; place-items: center; border: 1px dashed #3a4256; border-radius: 6px; color: #6b7488; font-size: 10px; cursor: default; }
       .pose-thumb-empty figcaption { text-align: center; }
-      .pose-legs .pose-thumb, .pose-legs .pose-thumb-empty { display: inline-grid; }
-      .pose-legs { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 7px 8px; border: 1px solid #2c3342; border-radius: 6px; background: #1a2130; font-size: 11px; color: #b7c1d8; }
-      .pose-legs-title { width: 100%; }
+      .pose-joints { display: grid; gap: 6px; padding: 8px; margin-top: 4px; border: 1px solid #2c3342; border-radius: 6px; background: #10151f; }
+      .pose-joints-title { font-weight: 700; color: #dce4f5; font-size: 12px; }
+      .pose-joints-modes { display: flex; flex-wrap: wrap; gap: 10px; font-size: 12px; color: #dce4f5; }
+      .pose-joints-modes label { display: flex; gap: 4px; align-items: center; cursor: pointer; }
+      .pose-joints-canvas { width: min(560px, 100%); height: auto; aspect-ratio: 1; touch-action: none; background: #0b0e15; border: 1px solid #2c3342; border-radius: 6px; }
+      .pose-joints-list { display: grid; gap: 3px; }
+      .pose-joints-row { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; font-size: 11px; color: #b7c1d8; }
+      .pose-joints-jname { min-width: 220px; }
+      .pose-joints-xy { display: flex; gap: 4px; align-items: center; }
+      .pose-joints-xy input { width: 64px; padding: 2px 5px; background: #0b0e15; color: #dce4f5; border: 1px solid #2c3342; border-radius: 4px; }
+      .pose-joints-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+      .pose-joints-actions button { min-height: 32px; padding: 5px 12px; border-radius: 6px; cursor: pointer; }
+      .pose-joints-status { color: #8f9ab7; font-size: 11px; min-height: 16px; }
       .pose-overlay { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; gap: 8px; background: rgb(4 8 14 / 82%); padding: 24px; }
       .pose-overlay img { max-width: min(720px, 92vw); max-height: 78vh; object-fit: contain; background: #0b0e15; border-radius: 8px; }
       .pose-overlay p { margin: 0; color: #dce4f5; font-size: 13px; }

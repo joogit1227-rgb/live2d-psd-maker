@@ -1,10 +1,12 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 
 import { defineConfig } from 'vite';
 import { buildPsd, applyPoseOverrides, resolveLimbEffective, resolvePoseContract } from '../src/psd.mjs';
 import { loadLayerContract, loadLayerMap, writeJson } from '../src/utils.mjs';
+import { localEnvironment } from '../src/local.mjs';
 
 // 生成済み PSD の一覧・取得と、レイヤー編集の書き込み API を提供する Vite プラグイン。
 // サーバーは localhost 限定の開発/プレビュー専用（外部公開を想定しない）。
@@ -189,6 +191,56 @@ function rebuildPsd(jobRoot, jobId) {
   };
 }
 
+// WebUI で手動調整できる DWPose 関節（COCO 名 = character-side。肩/肘/手首/腰/膝/足首）。
+const EDITABLE_JOINTS = [
+  'l_shoulder', 'r_shoulder', 'l_elbow', 'r_elbow', 'l_wrist', 'r_wrist',
+  'l_hip', 'r_hip', 'l_knee', 'r_knee', 'l_ankle', 'r_ankle',
+];
+
+function readJointEdits(poseRoot) {
+  const data = readJson(path.join(poseRoot, 'joint-edits.json'));
+  return { schemaVersion: 1, joints: data?.joints ?? {} };
+}
+
+function runPoseSplit(jobId, jointsFile) {
+  // candidate 再生成。pose_split.py は cv2 / onnxruntime / PIL が必要なため、
+  // See-through 用 venv（localEnvironment().python）で実行する。
+  const { python } = localEnvironment();
+  const args = [path.join(repositoryRoot, 'scripts', 'pose_split.py'), '--job-id', jobId];
+  if (jointsFile) args.push('--joints-file', jointsFile);
+  const result = spawnSync(python, args, {
+    cwd: repositoryRoot,
+    encoding: 'utf8',
+    maxBuffer: 20 * 1024 * 1024,
+    windowsHide: true,
+  });
+  if (result.status !== 0) {
+    throw new Error((result.stderr || result.stdout || 'pose_split.py failed').trim());
+  }
+}
+
+// joint-edits に従って candidate を再生成し、accepted candidate を
+// processed/layers へコピーして PSD を再組み立てする（finalize と同じ反映経路）。
+function regeneratePosePsd(jobRoot, jobId) {
+  const poseRoot = path.join(jobRoot, 'processed', 'pose');
+  const editsFile = path.join(poseRoot, 'joint-edits.json');
+  const jointEdits = readJson(editsFile);
+  if (!jointEdits?.joints || Object.keys(jointEdits.joints).length === 0) {
+    throw new Error('先に関節の位置を調整して保存してください');
+  }
+  runPoseSplit(jobId, editsFile);
+  const rig = readJson(path.join(poseRoot, 'rig-manifest.json')) ?? { candidates: [] };
+  const layerDir = path.join(jobRoot, 'processed', 'layers');
+  for (const candidate of rig.candidates ?? []) {
+    if (candidate.quality !== 'accepted') continue;
+    const srcCand = path.join(poseRoot, 'candidates', `${candidate.target}.png`);
+    if (fs.existsSync(srcCand)) fs.copyFileSync(srcCand, path.join(layerDir, `${candidate.target}.png`));
+  }
+  const overrides = readJson(path.join(poseRoot, 'pose-overrides.json')) ?? {};
+  const build = rebuildPsd(jobRoot, jobId);
+  return { rig, overrides, build };
+}
+
 function readRequestBody(request) {
   return new Promise((resolve) => {
     const chunks = [];
@@ -260,8 +312,13 @@ function layersEditorMiddleware(request, response, next) {
       rig,
       landmarks: readJson(path.join(poseRoot, 'pose-landmarks.json')),
       overrides,
+      jointEdits: readJointEdits(poseRoot).joints,
       effective,
     });
+    return;
+  }
+  if (request.method === 'GET' && resource === 'pose/joints') {
+    sendJson(response, readJointEdits(path.join(jobRoot, 'processed', 'pose')));
     return;
   }
   if (request.method === 'GET' && resource.startsWith('layer-image/')) {
@@ -316,6 +373,47 @@ function layersEditorMiddleware(request, response, next) {
         response.end(error instanceof Error ? error.message : 'Bad request');
       }
     });
+    return;
+  }
+  if (request.method === 'POST' && resource === 'pose/joints') {
+    void readRequestBody(request).then((body) => {
+      try {
+        if (!body || typeof body !== 'object' || !body.joints || typeof body.joints !== 'object') {
+          throw new Error('Expected { joints: { <name>: { x, y } } }');
+        }
+        const joints = {};
+        for (const [name, value] of Object.entries(body.joints)) {
+          if (!EDITABLE_JOINTS.includes(name)) throw new Error(`Unknown joint: ${name}`);
+          const x = Number(value?.x);
+          const y = Number(value?.y);
+          if (!Number.isFinite(x) || !Number.isFinite(y)) {
+            throw new Error(`Joint ${name} needs numeric x/y`);
+          }
+          joints[name] = { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 };
+        }
+        const poseRoot = path.join(jobRoot, 'processed', 'pose');
+        fs.mkdirSync(poseRoot, { recursive: true });
+        const editsFile = path.join(poseRoot, 'joint-edits.json');
+        if (Object.keys(joints).length === 0) {
+          if (fs.existsSync(editsFile)) fs.rmSync(editsFile);
+        } else {
+          writeJson(editsFile, { schemaVersion: 1, joints });
+        }
+        sendJson(response, { joints });
+      } catch (error) {
+        response.statusCode = 400;
+        response.end(error instanceof Error ? error.message : 'Bad request');
+      }
+    });
+    return;
+  }
+  if (request.method === 'POST' && resource === 'pose/regenerate') {
+    try {
+      sendJson(response, regeneratePosePsd(jobRoot, jobId));
+    } catch (error) {
+      response.statusCode = 400;
+      response.end(error instanceof Error ? error.message : 'Regenerate failed');
+    }
     return;
   }
   if (request.method === 'POST' && resource === 'layers/visibility') {

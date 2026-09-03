@@ -307,6 +307,12 @@ def main():
     ap.add_argument("--ambig-ratio", type=float, default=0.30,
                     help="|scoreL-scoreR| <= ratio*min -> ambiguous")
     ap.add_argument("--min-component-pixels", type=int, default=30)
+    ap.add_argument("--joints-file", default=None,
+                    help="optional JSON (same joints shape as pose-landmarks.json: "
+                         "{ joints: { name: {x, y} } }) overriding detected joint "
+                         "positions with hand-edited coordinates. Edited joints are "
+                         "treated as manually confirmed (confidence=1.0) so the region "
+                         "low-confidence gate does not reject them.")
     args = ap.parse_args()
 
     if args.layers_dir:
@@ -337,6 +343,18 @@ def main():
         raise SystemExit(f"model not found: {model_path}")
     session = ort.InferenceSession(model_path, providers=["CPUExecutionProvider"])
     kps = detect_joints(bgr, session)
+    if args.joints_file:
+        # 手動編集（joint-edits.json）を検出結果へ上書きマージする。
+        # 編集した関節は「人が確認して直した位置」なので confidence=1.0 とし、
+        # region の low-confidence 判定（全関節の最小値）に引きずられないようにする。
+        if not os.path.exists(args.joints_file):
+            raise SystemExit(f"joints file not found: {args.joints_file}")
+        with open(args.joints_file, encoding="utf-8") as f:
+            edits = json.load(f).get("joints", {})
+        for name, val in edits.items():
+            if name not in kps:
+                raise SystemExit(f"unknown joint name in joints file: {name}")
+            kps[name] = (float(val["x"]), float(val["y"]), 1.0)
 
     joints = ["l_shoulder", "r_shoulder", "l_elbow", "r_elbow", "l_wrist", "r_wrist",
               "l_hip", "r_hip", "l_knee", "r_knee", "l_ankle", "r_ankle"]
