@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { defineConfig } from 'vite';
-import { buildPsd, applyPoseOverrides, resolvePoseContract } from '../src/psd.mjs';
+import { buildPsd, applyPoseOverrides, resolveArmEffective, resolvePoseContract } from '../src/psd.mjs';
 import { loadLayerContract, loadLayerMap, writeJson } from '../src/utils.mjs';
 
 // 生成済み PSD の一覧・取得と、レイヤー編集の書き込み API を提供する Vite プラグイン。
@@ -234,11 +234,43 @@ function layersEditorMiddleware(request, response, next) {
   }
   if (request.method === 'GET' && resource === 'pose') {
     const poseRoot = path.join(jobRoot, 'processed', 'pose');
+    const rig = readJson(path.join(poseRoot, 'rig-manifest.json'));
+    const overrides = readJson(path.join(poseRoot, 'pose-overrides.json')) ?? {};
+    // effective（解決済みの Arm 採用状態）は finalize / rebuild と同じ
+    // resolvePoseContract + resolveArmEffective から算出し、フロントで再実装しない。
+    let effective = {};
+    const jobManifest = readJson(path.join(jobRoot, 'job.json')) ?? {};
+    if (rig && jobManifest?.result?.contract === 'live2d') {
+      const layerDir = path.join(jobRoot, 'processed', 'layers');
+      const resolved = resolvePoseContract(resolveContract(jobRoot), rig, overrides);
+      effective = resolveArmEffective(resolved, layerDir);
+    }
     sendJson(response, {
-      rig: readJson(path.join(poseRoot, 'rig-manifest.json')),
+      rig,
       landmarks: readJson(path.join(poseRoot, 'pose-landmarks.json')),
-      overrides: readJson(path.join(poseRoot, 'pose-overrides.json')) ?? {},
+      overrides,
+      effective,
     });
+    return;
+  }
+  if (request.method === 'GET' && resource.startsWith('layer-image/')) {
+    const encoded = resource.slice('layer-image/'.length);
+    const fileName = decodeURIComponent(encoded);
+    const layerDir = path.join(jobRoot, 'processed', 'layers');
+    const isPng = /\.png$/i.test(fileName);
+    const noTraversal = !fileName.includes('..') && !fileName.includes('/') && !fileName.includes('\\');
+    const resolved = isPng && noTraversal ? path.resolve(layerDir, fileName) : null;
+    const underLayerDir = resolved !== null
+      && (resolved === layerDir || resolved.startsWith(layerDir + path.sep));
+    if (!resolved || !underLayerDir || !fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
+      response.statusCode = 404;
+      response.end('Layer image not found');
+      return;
+    }
+    response.statusCode = 200;
+    response.setHeader('Content-Type', 'image/png');
+    response.setHeader('Cache-Control', 'no-store');
+    fs.createReadStream(resolved).pipe(response);
     return;
   }
   if (request.method === 'POST' && resource === 'pose/choice') {

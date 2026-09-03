@@ -34,10 +34,18 @@ interface PoseCandidate {
   pixels: number;
 }
 
+interface ArmEffective {
+  state: 'coarse' | 'subdivided';
+  source: string | null;
+}
+
+type ArmEffectiveMap = Partial<Record<'ArmL' | 'ArmR', ArmEffective>>;
+
 interface PoseData {
   rig: { candidates?: PoseCandidate[] } | null;
   landmarks: unknown;
   overrides: Partial<Record<'ArmL' | 'ArmR', ArmChoice>>;
+  effective: ArmEffectiveMap;
 }
 
 interface PoseChoiceResponse {
@@ -115,6 +123,54 @@ export function initLayerEditor(): void {
     return (part: string) => map.get(`${part}_${side}`);
   }
 
+  function layerImageUrl(fileName: string): string {
+    if (!currentJob) return '';
+    return `/api/jobs/${encodeURIComponent(currentJob)}/layer-image/${encodeURIComponent(fileName)}`;
+  }
+
+  function openOverlay(src: string, label: string): void {
+    const overlay = document.createElement('div');
+    overlay.className = 'pose-overlay';
+    const img = document.createElement('img');
+    img.src = src;
+    img.alt = label;
+    const caption = document.createElement('p');
+    caption.textContent = label;
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.textContent = '閉じる';
+    close.addEventListener('click', () => overlay.remove());
+    overlay.addEventListener('click', (event) => {
+      if (event.target === overlay) overlay.remove();
+    });
+    overlay.append(img, caption, close);
+    document.body.append(overlay);
+  }
+
+  /** 閲覧専用サムネイル。active はサーバーが返す effective に基づく。 */
+  function makeThumb(fileName: string, label: string, active: boolean): HTMLElement {
+    const figure = document.createElement('figure');
+    figure.className = `pose-thumb${active ? ' active' : ''}`;
+    const img = document.createElement('img');
+    img.src = layerImageUrl(fileName);
+    img.alt = label;
+    img.loading = 'lazy';
+    img.addEventListener('click', () => openOverlay(layerImageUrl(fileName), label));
+    const caption = document.createElement('figcaption');
+    caption.textContent = label;
+    figure.append(img, caption);
+    return figure;
+  }
+
+  function makeNoImage(label: string): HTMLElement {
+    const figure = document.createElement('figure');
+    figure.className = 'pose-thumb pose-thumb-empty';
+    const caption = document.createElement('figcaption');
+    caption.textContent = `${label}: 候補なし`;
+    figure.append(caption);
+    return figure;
+  }
+
   async function loadPose(jobId: string): Promise<void> {
     poseBody.replaceChildren();
     poseBody.textContent = 'ポーズ情報を読み込んでいます…';
@@ -178,6 +234,24 @@ export function initLayerEditor(): void {
         row.append(badge);
       }
 
+      // candidate プレビュー（閲覧専用）。active はサーバーが返す effective。
+      const thumbs = document.createElement('div');
+      thumbs.className = 'pose-thumbs';
+      const eff = data.effective?.[arm];
+      const isCoarse = eff?.state === 'coarse';
+      if (eff?.source) {
+        const wholeArm = eff.source === 'handwear.png';
+        thumbs.append(makeThumb(eff.source, wholeArm ? '元 Arm 全体' : `${arm} 元画像`, isCoarse));
+      }
+      for (const [partLabel, c] of parts) {
+        if (c && c.quality === 'accepted') {
+          thumbs.append(makeThumb(`${c.target}.png`, partLabel, eff?.state === 'subdivided'));
+        } else {
+          thumbs.append(makeNoImage(partLabel));
+        }
+      }
+      row.append(thumbs);
+
       const choice = document.createElement('div');
       choice.className = 'pose-choice';
       const mkRadio = (value: ArmChoice, text: string) => {
@@ -228,14 +302,13 @@ export function initLayerEditor(): void {
       for (const side of ['L', 'R'] as const) {
         for (const part of legParts) {
           const c = candidateByPart(side, rig)(part);
-          if (!c) continue;
-          const item = document.createElement('span');
-          item.className = 'pose-leg-item';
-          const badge = document.createElement('span');
-          badge.className = `pose-badge ${c.quality}`;
-          badge.textContent = POSE_QUALITY_LABEL[c.quality];
-          item.append(`${part}_${side}: `, badge);
-          legs.append(item);
+          const label = `${part}_${side}`;
+          if (c && c.quality === 'accepted') {
+            // 脚は切替が無く accepted なら必ず PSD に入る → active。
+            legs.append(makeThumb(`${c.target}.png`, label, true));
+          } else {
+            legs.append(makeNoImage(label));
+          }
         }
       }
       poseBody.append(legs);

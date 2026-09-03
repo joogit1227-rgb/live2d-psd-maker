@@ -231,9 +231,54 @@ export function resolvePoseContract(baseContract, rigManifest, overrides = {}) {
   return expandPoseContract(baseContract, manifest);
 }
 
+/** Source file names for a contract entry (its `sources` array or single `source`). */
+export function sourceNamesOf(entry) {
+  if (Array.isArray(entry.sources)) return entry.sources;
+  return entry.source ? [entry.source] : [];
+}
+
+/**
+ * First source file name that actually exists under layerDir. Shared by
+ * buildPsd (PSD assembly) and resolveArmEffective (WebUI preview) so the
+ * "which source is really used" answer never drifts between the two.
+ */
+export function firstExistingSource(entry, layerDir) {
+  for (const name of sourceNamesOf(entry)) {
+    if (fs.existsSync(path.join(layerDir, name))) return name;
+  }
+  return null;
+}
+
+/**
+ * Effective arm state derived from a RESOLVED contract (output of
+ * resolvePoseContract). Used by the WebUI to highlight the active candidate
+ * set without re-implementing the coarse/subdivided decision in the frontend.
+ *
+ * Returns { ArmL: { state: 'coarse'|'subdivided', source }, ArmR: ... }
+ *  - state 'coarse': the coarse ArmL/ArmR entry is used; `source` is the
+ *    actual PNG (handwear-l.png / handwear-r.png when present, otherwise
+ *    handwear.png = "whole original arm").
+ *  - state 'subdivided': UpperArm/Forearm/Hand candidates are used; source null.
+ */
+export function resolveArmEffective(resolvedContract, layerDir) {
+  const layers = resolvedContract.layers || [];
+  const effective = {};
+  for (const side of ['L', 'R']) {
+    const arm = `Arm${side}`;
+    const coarseEntry = layers.find((entry) => entry.target === arm);
+    if (coarseEntry) {
+      effective[arm] = { state: 'coarse', source: firstExistingSource(coarseEntry, layerDir) };
+    } else if (layers.some((entry) => entry.target === `UpperArm_${side}`)) {
+      effective[arm] = { state: 'subdivided', source: null };
+    } else {
+      effective[arm] = { state: 'coarse', source: firstExistingSource({ sources: ['handwear.png'] }, layerDir) };
+    }
+  }
+  return effective;
+}
+
 export function buildPsd({ layerDir, output, reportFile, previewPlaceholders = false, contract = loadLayerMap(), edits = null }) {
   const map = contract;
-  const sourceCandidates = (entry) => (Array.isArray(entry.sources) ? entry.sources : [entry.source]);
   const resolveOrderedTargets = () => {
     if (!edits?.order?.length) {
       const targets = [];
@@ -255,10 +300,11 @@ export function buildPsd({ layerDir, output, reportFile, previewPlaceholders = f
     if (!orderedTargets.includes(entry.target)) orderedTargets.push(entry.target);
     const visible = edits?.visibility?.[entry.target] ?? true;
     if (!visible) continue;
-    const candidates = sourceCandidates(entry).map((name) => path.join(layerDir, name));
-    const source = candidates.find((file) => fs.existsSync(file));
-    if (!source) continue;
-    if (!selected.has(entry.target) || entry.override) selected.set(entry.target, { ...entry, source });
+    // 採用ソースは buildPsd と WebUI プレビューで同一の firstExistingSource が返す。
+    const sourceName = firstExistingSource(entry, layerDir);
+    if (!sourceName) continue;
+    const source = path.join(layerDir, sourceName);
+    if (!selected.has(entry.target) || entry.override) selected.set(entry.target, { ...entry, source, sourceName });
   }
   const placeholders = [];
   if (previewPlaceholders && !selected.has('mouth_open') && selected.has('mouth_close')) {
