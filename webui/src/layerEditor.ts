@@ -566,15 +566,18 @@ export function initLayerEditor(): void {
         const p1 = document.createElement('p');
         p1.textContent = '口レイヤーが生成されませんでした（mouth.png が空です）。';
         const p2 = document.createElement('p');
-        p2.textContent = '元画像または別画像で口パーツを用意してください。';
+        p2.textContent = '口の絵は自動では補完しません（品質を保証できないため）。口パーツ（透過 PNG）を用意して差し替えてください。';
         div.append(p1, p2);
         if (currentJob) {
           const p3 = document.createElement('p');
-          p3.append('repair で口パーツを差し替える: ');
+          p3.append('repair で差し替える: ');
           const code = document.createElement('code');
-          code.textContent = `npm run still2rig-psd -- repair ${currentJob} --expressions <口画像のあるディレクトリ>`;
+          code.textContent = `npm run still2rig-psd -- repair ${currentJob} --expressions <口パーツを置いたフォルダー>`;
           p3.append(code);
           div.append(p3);
+          const p4 = document.createElement('p');
+          p4.textContent = 'フォルダーに mouth.png（口の基本・必須）を置きます。表情を使う場合は mouth_open.png / mouth_close.png / eye_close.png も置けます。';
+          div.append(p4);
         }
       } else if (issue.issue === 'empty') {
         const p = document.createElement('p');

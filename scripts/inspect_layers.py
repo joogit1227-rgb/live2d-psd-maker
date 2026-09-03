@@ -31,7 +31,10 @@ except ImportError:  # pragma: no cover - venv-only dependency
 
 
 OPTIONAL_DROP = {"bottomwear.png", "handwear.png", "earwear.png", "headwear.png"}
-EXPRESSION_FILES = {"mouth_open.png", "mouth_close.png", "eye_close.png"}
+# 口・目の差し替え可能レイヤー。mouth.png は口の基本（閉じ口）で、See-through が
+# 空のまま生成してしまうケース（口 empty）の修復に必須。mouth_open / mouth_close /
+# eye_close は表情（アニメーション）用レイヤー。--expressions はこれらを一括で差し替える。
+EXPRESSION_FILES = {"mouth.png", "mouth_open.png", "mouth_close.png", "eye_close.png"}
 
 
 def locate_layer_dir(root: Path) -> Path:
