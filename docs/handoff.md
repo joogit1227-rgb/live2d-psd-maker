@@ -55,10 +55,15 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 
 ## テスト状況
 
-- `npm test` 24/24 パス（pipeline / contract / pose-contract / local）
+- `npm test` 44/44 パス（pipeline / contract / pose-contract / pose-joint-edits / output-spec / mouth-repair / local）
+- 追加回帰テスト（2026-09-03）:
+  - `test/pose-joint-edits.test.mjs` … joint-edits の検証・差分・confidence=1.0 反映（`src/poseJoints.mjs` を共用）
+  - `test/output-spec.test.mjs` + `test/schema-validator.mjs` … 3 つの JSON Schema（configs/schemas）適合検証
+  - `test/mouth-repair.test.mjs` … `inspect_layers.py --expressions` による mouth.png 差し替え検証
 - `self-test` ok（anime* + live* の契約チェック 11 項目）
 - `doctor` ok（localSeeThrough リビジョン一致）
 - WebUI Playwright QA 全35チェック合格
+- desktop-app E2E: `npm run test:e2e` 4 spec 全 pass（smoke / invoke / desktop / gui-gpu-probe・exit 0）
 
 ## 重要な設計判断
 
