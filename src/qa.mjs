@@ -172,7 +172,15 @@ export function runQa({ psdFile, layerDir, buildReportFile, reportFile, contract
     registration = expressionRegistration(layerDir, psd.width, defaults.quality.registrationTolerancePixels);
     mouthArtwork = mouthArtworkQuality(layerDir, psd.width, psd.height, defaults.quality);
   } else {
-    const bodyTargets = ['BackHair', 'Bottomwear', 'ArmL', 'ArmR', 'Topwear', 'Neck', 'EarL', 'EarR'];
+    // body レイヤーは contract 上で Face より前に並ぶレイヤー全て。
+    // ポーズ分割で ArmL/ArmR が細分化レイヤー（UpperArm_* / Forearm_* /
+    // Hand_*）に置き換わっても、Face より後ろ（背中側）にあることを同じ
+    // 規則で検証できる。粗い ArmL/ArmR が残る場合もそのまま対象になる。
+    const contractTargets = (contract.layers || []).map((entry) => entry.target);
+    const faceIndex = contractTargets.indexOf('Face');
+    const bodyTargets = faceIndex >= 0
+      ? contractTargets.slice(0, faceIndex)
+      : ['BackHair', 'Bottomwear', 'Topwear', 'Neck'];
     const faceParts = ['EyeWhiteL', 'EyeWhiteR', 'EyeL', 'EyeR', 'EyelashL', 'EyelashR', 'EyebrowL', 'EyebrowR', 'Nose', 'Mouth'];
     orderChecks = {
       bodyBehindFace: bodyTargets.filter((name) => positions.has(name)).every((name) => before(name, 'Face')),

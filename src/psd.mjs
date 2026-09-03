@@ -118,6 +118,71 @@ function composite(layers, width, height) {
   return result;
 }
 
+/**
+ * Expand a base layer contract with pose-split candidates.
+ *
+ * Arms (ArmL/ArmR): if every subdivided layer of that CHARACTER side
+ * (UpperArm/Hand/Forearm) is `accepted` in the rig manifest, the coarse
+ * Arm entry is replaced by the three subdivided layers. Otherwise the coarse
+ * entry is kept (no duplicated arms on the same side).
+ *
+ * Legs: current Live2D contract has no coarse legwear/footwear layer, so
+ * accepted Thigh/LowerLeg (plus Foot when accepted) are appended right after
+ * Bottomwear. When legs are not accepted nothing is added and the PSD simply
+ * has no leg subdivision (coarse leg layer is not present today).
+ *
+ * The manifest uses CHARACTER-side naming, so `UpperArm_L` is the character's
+ * left upper arm (image right for a front-facing character). Sources fall
+ * back to the original coarse layer when a candidate PNG is absent.
+ */
+export function expandPoseContract(baseContract, rigManifest) {
+  const byTarget = new Map();
+  for (const c of rigManifest?.candidates || []) byTarget.set(c.target, c);
+  const sideAccepted = (side, parts) =>
+    parts.every((part) => byTarget.get(`${part}_${side}`)?.quality === 'accepted');
+  const layers = [];
+  for (const entry of baseContract.layers) {
+    if (entry.target === 'ArmL' || entry.target === 'ArmR') {
+      const side = entry.target === 'ArmL' ? 'L' : 'R';
+      if (sideAccepted(side, ['UpperArm', 'Forearm', 'Hand'])) {
+        for (const part of ['UpperArm', 'Forearm', 'Hand']) {
+          layers.push({
+            target: `${part}_${side}`,
+            sources: [`${part}_${side}.png`, ...(entry.sources || [])],
+            required: entry.required,
+          });
+        }
+        continue;
+      }
+      layers.push({ ...entry });
+      continue;
+    }
+    if (entry.target === 'Bottomwear') {
+      layers.push({ ...entry });
+      for (const side of ['L', 'R']) {
+        if (!sideAccepted(side, ['Thigh', 'LowerLeg'])) continue;
+        for (const part of ['Thigh', 'LowerLeg']) {
+          layers.push({
+            target: `${part}_${side}`,
+            sources: [`${part}_${side}.png`, 'legwear.png'],
+            required: false,
+          });
+        }
+        if (byTarget.get(`Foot_${side}`)?.quality === 'accepted') {
+          layers.push({
+            target: `Foot_${side}`,
+            sources: [`Foot_${side}.png`, 'footwear.png'],
+            required: false,
+          });
+        }
+      }
+      continue;
+    }
+    layers.push({ ...entry });
+  }
+  return { ...baseContract, layers };
+}
+
 export function buildPsd({ layerDir, output, reportFile, previewPlaceholders = false, contract = loadLayerMap(), edits = null }) {
   const map = contract;
   const sourceCandidates = (entry) => (Array.isArray(entry.sources) ? entry.sources : [entry.source]);

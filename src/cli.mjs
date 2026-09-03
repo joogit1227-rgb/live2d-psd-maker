@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { buildPsd, readPngRgba, splitImageLeftRight, writePngRgba } from './psd.mjs';
+import { buildPsd, expandPoseContract, readPngRgba, splitImageLeftRight, writePngRgba } from './psd.mjs';
 import { listJobs, loadJob, prepareJob, updateJob } from './job.mjs';
 import { runQa } from './qa.mjs';
 import { INFERENCE_BACKENDS, resolveInferenceBackend } from './inference.mjs';
@@ -12,6 +12,7 @@ import {
   loadLayerContract,
   loadLayerMap,
   parseOptions,
+  readJson,
   relativeProjectPath,
   sha256File,
   writeJson,
@@ -175,9 +176,36 @@ function assembleArtifacts({ jobId, root, options, outputPsd, layerDir, reportsR
   } else {
     runPython('inspect_layers.py', inspectArgs);
   }
+
+  // DWPose によるポーズ分割（scripts/pose_split.py）→ processed/pose/ へ
+  // rig-manifest.json と accepted candidate PNG を生成。accepted な candidate
+  // だけを processed/layers/ へコピーし、buildPsd が layer-contract の
+  // sources から採用できるようにする。失敗時は candidate なしで続行し、
+  // 粗いレイヤー（ArmL/ArmR 等）構成のまま PSD を組み立てる。
+  let rigManifest = null;
+  if (options['contract'] !== 'anime25') {
+    try {
+      const poseRoot = path.join(root, 'processed', 'pose');
+      runPython('pose_split.py', ['--job-id', jobId], localEnvironment().python);
+      rigManifest = readJson(path.join(poseRoot, 'rig-manifest.json'));
+      for (const candidate of rigManifest.candidates || []) {
+        if (candidate.quality !== 'accepted') continue;
+        const srcCand = path.join(poseRoot, 'candidates', `${candidate.target}.png`);
+        if (fs.existsSync(srcCand)) fs.copyFileSync(srcCand, path.join(layerDir, `${candidate.target}.png`));
+      }
+    } catch (error) {
+      console.error(`[pose-split] skipped: ${error.message}`);
+      rigManifest = null;
+    }
+  }
   const buildReportFile = path.join(reportsRoot, 'psd-build.json');
   // 既定契約は Live2D。Anime2.5 互換は明示的に --contract anime25 で選ぶ。
-  const contract = options['contract'] === 'anime25' ? loadLayerMap() : loadLayerContract();
+  let contract = options['contract'] === 'anime25' ? loadLayerMap() : loadLayerContract();
+  // ポーズ分割が成功したら、ArmL/ArmR を accepted な細分化レイヤーへ置換し、
+  // 脚（Thigh/LowerLeg/Foot）を Bottomwear の後ろへ追加する。
+  if (rigManifest && options['contract'] !== 'anime25') {
+    contract = expandPoseContract(contract, rigManifest);
+  }
   emitJsonl(options, { type: 'stage', stage: 'psd_build' });
   const build = buildPsd({
     layerDir,
