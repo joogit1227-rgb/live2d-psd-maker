@@ -193,4 +193,32 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 
 ---
 
-NEXT ACTION: 次 Phase 候補は (1) 脚の coarse/subdivided 切替（layer-contract への粗い脚レイヤー追加が必要）(2) 関節編集・画像編集 (3) 別キャラクター（新規 See-through、腕を曲げた/重なるポーズ）での追加検証（画像があれば）(4) Rig Assistant 連携（parent メタデータ活用）
+## ポーズ分割 汎化検証完了（2026-09-03）
+
+新規画像による GPU 回帰テストはここで一旦終了（追加 See-through は当面行わない）。
+
+### 検証済み一覧（ポーズ分割機能は「検証完了」として扱う）
+
+| ケース | ジョブ / 素材 | 結果 |
+|---|---|---|
+| 正常系（標準正面立ち・既存） | convert-1788359564296 | 両腕細分化・脚細分化・productionReady=true |
+| 正常系（腕を曲げた） | pose-eval-armbent | accepted 側のみ細分化・ambiguous 側は粗い Arm fallback・productionReady=true |
+| 正常系（腕が重なる/交差） | pose-eval-overlap | 両腕粗い Arm・脚 accepted 利用・productionReady=true |
+| **別キャラクター正常系** | gen-678f647e（新規画像・conf 0.86〜1.04） | 全12 candidate accepted・本人基準 L/R 正常・粗い Arm 重複なし・productionReady=true |
+| **異常系（低 confidence）** | anomaly-t2（test_image2・conf 0.30〜0.46） | 全 candidate low-confidence → 粗い Arm へ安全 fallback・subdivided 強制は API が拒否・誤分割なし |
+
+### 異常系テスト（test_image2）で確認できたこと
+- 低 confidence 入力では腕を無理に細分化せず、**粗い ArmL/ArmR へ安全に fallback**
+- unsafe な Arm への subdivided 強制はサーバー側で拒否（refused）
+- 脚も accepted でなければ PSD に追加しない（無理に細分化しない）
+- candidate に過拡大の疑いが出る場合（Hand_R 60,982px 等）も、low-confidence なら PSD 未使用のため実害なし
+- test_image3 は異常系として実行不要と判断（test_image2 で安全 fallback を確認済み・素材も同種の低 confidence）
+
+### 残課題（ポーズ分割とは別課題）
+- **`mouth.png` が空になる問題**: 低品質入力（test_image2 等）で See-through が口を分離できず `mouth.png` が可視ピクセル 0 になる。requiredLayers（Mouth）不足で productionReady=false になる。
+  - ポーズ分割の fallback は正常だが、これは **See-through 側（入力画像品質）起因**。対応は See-through 品質改善 or 入力画像の事前チェック（mouth 生成可否の判定）を別途検討。
+- `test_image2` / `test_image3` は低 confidence 異常系テスト素材として保持。
+
+---
+
+NEXT ACTION: 次 Phase 候補は (1) 脚の coarse/subdivided 切替（layer-contract への粗い脚レイヤー追加が必要）(2) 関節編集・画像編集 (3) Rig Assistant 連携（parent メタデータ活用）(4) mouth 空問題（See-through 起因）の調査。新規画像による GPU 回帰テストは当面行わない。
