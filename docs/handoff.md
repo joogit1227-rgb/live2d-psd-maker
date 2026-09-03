@@ -14,9 +14,9 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 - 4経路の入力ソース: See-through / 既存PSD（`--from-psd`）/ 透過PNGレイヤー群（`--from-layers`）/ 手動差し替え
 - Live2D 契約（既定）と Anime2.5 互換契約の2契約対応（`--contract live2d|anime25`）
 - 左右分割候補生成（`split-lr --adopt|--reject`、元レイヤー保持）
-- ポーズ分割（DWPose + connected-components、`scripts/pose_split.py`）による腕/脚/足の細分化候補生成と PSD 統合（accept 時のみ細分化・ambiguous 時は粗いレイヤー維持）
-- WebUI でのポーズ分割レビュー（品質状態表示・ArmL/ArmR の「細分化/粗い」切替・`pose-overrides.json` による永続化）
-- WebUI での candidate プレビュー（粗い Arm / UpperArm / Forearm / Hand / Thigh / LowerLeg / Foot のサムネイル・クリック拡大・effective による active 表示）
+- ポーズ分割（DWPose + connected-components、`scripts/pose_split.py`）による腕/脚/足の細分化候補生成と PSD 統合
+- WebUI でのポーズ分割レビュー（品質状態表示・**ArmL/ArmR/LegL/LegR の「細分化/粗い」切替**・`pose-overrides.json` による永続化）
+- WebUI での candidate プレビュー（粗い Arm/脚・UpperArm / Forearm / Hand / Thigh / LowerLeg / Foot のサムネイル・クリック拡大・effective による active 表示）
 - 口・閉じ目修復（`repair --expressions` / `--layer-overrides`）
 - WebUI レイヤー編集（表示/非表示・順序・単独表示・必須チェック・元画像比較・PSD再生成）
 - QA ゲート（`productionReady` は構造+表情登録の自動判定）
@@ -53,7 +53,7 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 
 ## テスト状況
 
-- `npm test` 17/17 パス（pipeline / contract / local）
+- `npm test` 24/24 パス（pipeline / contract / pose-contract / local）
 - `self-test` ok（anime* + live* の契約チェック 11 項目）
 - `doctor` ok（localSeeThrough リビジョン一致）
 - WebUI Playwright QA 全35チェック合格
@@ -189,7 +189,7 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 - 検証: gen-678f647e（全 candidate 表示）・armbent（accepted 側のみ candidate 表示 / ambiguous 側は粗い Arm）・overlap（両腕粗い Arm + 脚 candidate）・override 変更で active が切替・不正画像パスは 404
 
 ### 現状の制約（将来対応）
-- 関節編集・画像編集・再推定・脚の coarse/subdivided 切替は未実装（閲覧のみ）
+- 関節編集・画像編集・再推定は未実装（閲覧のみ）。脚の coarse/subdivided 切替は Phase 1 で実装済み
 
 ---
 
@@ -240,4 +240,34 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 
 ---
 
-NEXT ACTION: 次 Phase 候補は (1) 脚の coarse/subdivided 切替（layer-contract への粗い脚 target 追加 + expandPoseContract 拡張）(2) 関節編集・画像編集 (3) Rig Assistant 連携（parent メタデータ活用）(4) mouth 空問題の See-through 側調査。新規画像による GPU 回帰テストは当面行わない。
+## 脚の coarse/subdivided 切替（Phase 1 完了 2026-09-03）
+
+### 実装（feat: add coarse/subdivided leg choice with LegL/LegR fallback）
+- layer-contract.json に **LegL/LegR（粗い脚 fallback）** を Bottomwear の直後に追加
+  - sources: `['legwear-l.png', 'legwear.png']`（Arm と同じ左右分割 → 全体フォールバック）
+- `expandPoseContract` を脚対応に統一（旧 Bottomwear 分岐の脚追加ロジックを削除）
+  - **Thigh + LowerLeg が accepted → 細分化へ置換**（Foot は accepted のときだけ追加）
+  - accepted でない側は **LegL/LegR（粗い脚）を残す** = 粗い脚 fallback（従来は「脚なし」だった）
+- `applyPoseOverrides` / `resolvePoseContract` が **LegL/LegR の coarse/subdivided** を受理
+  - subdivided は Thigh+LowerLeg accepted で可（Foot は任意 = 素足ケースを許容）
+  - Arm は従来どおり UpperArm/Forearm/Hand の3つ accepted が必要
+- `resolveArmEffective` → **`resolveLimbEffective`** に拡張（ArmL/ArmR/LegL/LegR の effective を返す）
+  - 旧名 `resolveArmEffective` は互換エイリアスとして残置
+- WebUI（layerEditor.ts）: 脚セクションを表示のみ → **Arm と同様の切替 UI** に変更
+  - LegL/LegR ごとに品質バッジ（太もも/すね/足）+ サムネイル + 「細分化を使う / 粗い脚を使う / 自動に戻す」
+  - Foot unavailable → 「靴なし（素足の可能性）」表示を維持
+- vite.config.mjs: `POST /pose/choice` が ArmL/ArmR/LegL/LegR を受理、`GET /pose` の effective が Leg を含む
+- 新規テスト `test/pose-contract.test.mjs`（7 テスト）で expand / override / resolve を検証
+
+### 挙動の変化
+- 脚の細分化が accepted でないジョブ（anomaly-t2 等）は、従来「脚なし」だったのが
+  **LegL/LegR（legwear.png）が PSD に入る**（粗い脚 fallback）
+- 脚 accepted ジョブ（armbent / overlap / convert 等）は従来どおり Thigh/LowerLeg/Foot へ置換（PSD 構成不変）
+
+### 検証
+- `npm test` 24/24 pass / `webui tsc --noEmit` exit 0
+- WebUI 実機表示: armbent（脚=自動:細分化 + 足:靴なし note）・anomaly-t2（脚=自動:粗い脚 + 細分化 disabled + 説明 note）を DOM テキストで確認
+
+---
+
+NEXT ACTION: 次 Phase は (2) 関節編集・画像編集（candidate preview を利用した DWPose 関節位置の手動調整と candidate 再生成）→ (3) Rig Assistant 連携用の出力仕様完成 → (4) mouth 空問題の See-through 側改善。新規画像による GPU 回帰テストは当面行わない。
