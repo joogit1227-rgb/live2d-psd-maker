@@ -1,0 +1,31 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "still2rig-psd:schemas/pose-landmarks.schema.json",
+  "title": "Still2Rig PSD pose landmarks",
+  "description": "DWPose joints in 1280x1280 image coordinates. Joint names are COCO (character-side for a front-facing character). Hand-edited joints have confidence=1.0.",
+  "type": "object",
+  "required": ["schemaVersion", "joints"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "model": { "type": "string" },
+    "imageWidth": { "type": "integer", "description": "coordinate space width/height (1280)" },
+    "note": { "type": "string" },
+    "joints": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^(nose|l_eye|r_eye|l_ear|r_ear|l_shoulder|r_shoulder|l_elbow|r_elbow|l_wrist|r_wrist|l_hip|r_hip|l_knee|r_knee|l_ankle|r_ankle)$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["x", "y"],
+        "properties": {
+          "x": { "type": "number", "minimum": 0 },
+          "y": { "type": "number", "minimum": 0 },
+          "confidence": { "type": "number", "minimum": 0, "maximum": 1 }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,51 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "still2rig-psd:schemas/rig-manifest.schema.json",
+  "title": "Still2Rig PSD rig-manifest",
+  "description": "Pose-split result manifest. Lists every limb candidate with quality, character/image side and the parent relation used by a Rig Assistant to rebuild the Live2D layer hierarchy.",
+  "type": "object",
+  "required": ["schemaVersion", "characterFacing", "leftAsCharacterLeft", "candidates"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "jobId": { "type": ["string", "null"] },
+    "poseModel": { "type": "string", "description": "DWPose ONNX model file name used for detection" },
+    "conf_threshold": { "type": "number", "description": "below this confidence a region is marked low-confidence" },
+    "overlap_px": { "type": "number", "description": "subdivided part overlap in px" },
+    "characterFacing": { "const": "front" },
+    "leftAsCharacterLeft": { "const": true, "description": "COCO l_* means Character-Left for a front-facing character" },
+    "candidates": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["target", "part", "parent", "sourceLayer", "characterSide", "imageSide", "quality", "pixels"],
+        "properties": {
+          "target": {
+            "type": "string",
+            "pattern": "^(UpperArm|Forearm|Hand|Thigh|LowerLeg|Foot)_[LR]$",
+            "description": "PSD layer name when accepted; equals CharacterSide + Part"
+          },
+          "part": {
+            "type": "string",
+            "enum": ["UpperArm", "Forearm", "Hand", "Thigh", "LowerLeg", "Foot"]
+          },
+          "parent": {
+            "type": ["string", "null"],
+            "pattern": "^(UpperArm|Forearm|Hand|Thigh|LowerLeg|Foot)_[LR]$",
+            "description": "target of the parent part on the same characterSide; null for the limb root"
+          },
+          "sourceLayer": { "type": "string", "description": "original See-through coarse layer (handwear/legwear/footwear.png)" },
+          "characterSide": { "type": "string", "enum": ["L", "R"], "description": "character left/right (front-facing)" },
+          "imageSide": { "type": "string", "enum": ["L", "R"], "description": "image left/right where the pixels were found" },
+          "quality": {
+            "type": "string",
+            "enum": ["accepted", "low-confidence", "ambiguous", "unavailable"],
+            "description": "accepted layers are copied into the PSD; others keep the coarse layer"
+          },
+          "pixels": { "type": "integer", "minimum": 0 }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

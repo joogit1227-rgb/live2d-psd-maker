@@ -256,6 +256,8 @@ function finalize(jobId, options) {
       qaReport: relativeProjectPath(assembled.qaReportFile),
       contactSheet: relativeProjectPath(assembled.contactSheet),
       productionReady: assembled.qa.productionReady,
+      // 外部プロジェクト（Rig Assistant 等）向けの pose 成果物参照。
+      ...(assembled.contractName === 'live2d' ? poseArtifactPaths(jobId, root) : {}),
     },
   }));
   emitJsonl(options, { type: 'result', jobId, psd: relativeProjectPath(outputPsd), productionReady: assembled.qa.productionReady });
@@ -280,6 +282,24 @@ function copyResultArtifact(value, destination) {
   fs.mkdirSync(path.dirname(destination), { recursive: true });
   fs.copyFileSync(source, destination);
   return destination;
+}
+
+// Live2D 契約ジョブの pose 成果物パス。Rig Assistant 等の外部プロジェクトが
+// job.json の result だけで PSD / rig-manifest / pose-landmarks / joint-edits へ
+// 到達できるようにするための「公開出力」参照。ファイルが無い項目は含めない。
+function poseArtifactPaths(jobId, root) {
+  const poseRoot = path.join(root, 'processed', 'pose');
+  const result = {};
+  const entries = [
+    ['rigManifest', 'rig-manifest.json'],
+    ['poseLandmarks', 'pose-landmarks.json'],
+    ['jointEdits', 'joint-edits.json'],
+  ];
+  for (const [key, name] of entries) {
+    const file = path.join(poseRoot, name);
+    if (fs.existsSync(file)) result[key] = relativeProjectPath(file);
+  }
+  return result;
 }
 
 function repair(jobId, options) {
@@ -326,6 +346,10 @@ function repair(jobId, options) {
     qaReport: relativeProjectPath(assembled.qaReportFile),
     contactSheet: relativeProjectPath(assembled.contactSheet),
     productionReady: assembled.qa.productionReady,
+    // 外部プロジェクト（Rig Assistant 等）向けの pose 成果物参照。
+    // repair は pose_split を --job-id で再実行するため、最新の pose 成果物は
+    // ジョブ本体の processed/pose に更新されている。
+    ...(assembled.contractName === 'live2d' ? poseArtifactPaths(jobId, root) : {}),
   };
   updateJob(jobId, (job) => ({
     ...job,
