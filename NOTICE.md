@@ -6,11 +6,6 @@ Still2Rig PSD orchestrates, but does not redistribute, these projects:
   2.0. The local worker checks out a pinned upstream revision.
 - [ag-psd](https://github.com/Agamnentzar/ag-psd), MIT License. It is installed
   from npm to write and validate PSD files locally.
-- [Anime2.5DRig](https://github.com/852wa/Anime2.5DRig), MIT License,
-  Copyright (c) 2026 hakoniwa. `webui` redistributes the upstream
-  `lib/rigger.js` runtime and includes a derived WebGL preview renderer. The
-  license text is retained at
-  `webui/third-party/Anime2.5DRig-LICENSE.txt`.
 
 Model weights downloaded by See-through may have their own terms. Review the
 upstream model cards before commercial use.

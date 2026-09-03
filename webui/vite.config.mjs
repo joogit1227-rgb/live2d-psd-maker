@@ -124,7 +124,7 @@ function writeLayerEdits(jobRoot, edits) {
 }
 
 function resolveContract() {
-  // Live2D 契約に一本化した（Anime2.5 契約は削除済み）。
+  // Live2D 契約に一本化した（旧 Anime2.5 互換契約は削除済み）。
   return loadLayerContract();
 }
 

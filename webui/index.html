@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Still2Rig PSD Motion Preview</title>
+    <title>Still2Rig PSD Preview（Live2D レイヤー確認）</title>
     <style>
       :root { color-scheme: dark; font-family: Inter, ui-sans-serif, system-ui, sans-serif; }
       * { box-sizing: border-box; }
@@ -203,7 +203,7 @@
           <div class="brand-line">
             <span class="label">Still2Rig PSD Preview</span>
           </div>
-          <h1>PSDモーションプレビュー</h1>
+          <h1>PSDレイヤー確認</h1>
           <p id="model-name">PSD未選択</p>
         </div>
 
@@ -212,7 +212,7 @@
             <span id="status">待機中</span>
             <div>
               <div id="phase">PSDを選択してください</div>
-              <div id="detail">生成済みPSD、または手元のPSDをブラウザ内で読み込めます。</div>
+              <div id="detail">生成済みPSDのレイヤー構成とポーズ分割を確認できます。</div>
             </div>
           </div>
           <div class="track" role="progressbar" aria-label="PSD読み込み進捗" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="progress"></div></div>
@@ -224,29 +224,16 @@
               <option value="">生成済みPSDはありません</option>
             </select>
             <button id="generated-psd-refresh" type="button">一覧を更新</button>
-            <input id="psd-file-input" class="visually-hidden" type="file" accept=".psd,image/vnd.adobe.photoshop" />
-            <label id="psd-file-button" class="file-button" for="psd-file-input">手元のPSDを開く</label>
           </div>
           <p id="generated-psd-note" class="source-note">生成済みPSDを確認しています。ファイルは外部へ送信されません。</p>
         </div>
       </header>
 
       <div class="workspace">
-        <section class="stage" aria-label="PSDプレビュー">
-          <canvas id="rig-canvas" width="1280" height="1280" aria-label="Still2Rig PSD motion preview canvas"></canvas>
+        <section class="stage" aria-label="元画像との比較">
+          <canvas id="rig-canvas" width="1280" height="1280" aria-label="生成済みPSDのレイヤー確認キャンバス"></canvas>
           <img id="source-compare" class="source-compare" hidden alt="元画像" />
-          <p class="canvas-hint">ドラッグで移動・ホイールで拡大縮小</p>
-          <div class="empty-state">
-            <strong>PSDを読み込んでください</strong>
-            <span>上の一覧から選ぶか、手元のPSDを開いて動きを確認できます。</span>
-            <label class="file-button empty-action" for="psd-file-input">手元のPSDを開く</label>
-          </div>
-          <div id="drop-overlay" class="drop-overlay" aria-hidden="true">
-            <div class="drop-message">
-              <strong>PSDをここにドロップ</strong>
-              <span>ファイルは外部へ送信せず、このブラウザ内だけで解析します。</span>
-            </div>
-          </div>
+          <p class="canvas-hint">左の一覧からPSDを選ぶと、レイヤー構成を右のパネルで確認できます。</p>
         </section>
 
         <aside class="control-panel">
@@ -256,7 +243,7 @@
               <button id="layer-rebuild" type="button">PSDを再生成</button>
             </div>
             <details id="pose-panel" class="pose-panel">
-              <summary>ポーズ分割（腕の採用方法）</summary>
+              <summary>ポーズ分割（腕・脚の採用方法）</summary>
               <div id="pose-body" class="pose-body">ポーズ情報を読み込んでいます…</div>
             </details>
             <div id="layer-required" class="layer-required">レイヤー情報を読み込んでいます…</div>
@@ -267,105 +254,9 @@
             </div>
             <ul id="layer-list" class="layer-list" aria-label="レイヤー一覧"></ul>
           </section>
-          <h2 class="panel-title">動作を確認</h2>
-          <div class="quick-check">
-            <div class="field-head"><span>最初にまとめて確認</span></div>
-            <p class="quick-check-copy">口・まばたき・髪揺れ・全身モーションを順番に再生します。</p>
-            <div class="demo-row">
-              <button id="demo-start" type="button">動きを自動チェック</button>
-              <button id="demo-stop" type="button">停止</button>
-            </div>
-          </div>
-          <div class="controls" aria-label="リグ操作パネル">
-          <div class="field">
-            <label class="field-head" for="eye-control"><span>目の開閉</span><output id="eye-value">100%</output></label>
-            <input id="eye-control" type="range" min="0" max="100" value="100" />
-          </div>
-          <div class="field toggle-control">
-            <div class="field-head"><span>自動まばたき</span><output id="blink-value">ON</output></div>
-            <div class="toggle-row">
-              <button id="blink-toggle" type="button" aria-label="自動まばたき" aria-pressed="true">ON</button>
-              <span class="toggle-note">一定間隔で自然にまばたきします。モーション種別とは独立して切り替えられます。</span>
-            </div>
-          </div>
-          <div class="field">
-            <label class="field-head" for="mouth-control"><span>口の開閉</span><output id="mouth-value">0%</output></label>
-            <input id="mouth-control" type="range" min="0" max="100" value="0" />
-          </div>
-          <div class="field">
-            <label class="field-head" for="zoom-control"><span>アバターの拡大縮小</span><output id="zoom-value">90%</output></label>
-            <div class="zoom-row">
-              <input id="zoom-control" type="range" min="50" max="200" step="5" value="90" />
-              <button id="view-reset" type="button">位置と倍率をリセット</button>
-            </div>
-          </div>
-          <div class="field">
-            <div class="field-head"><span>モーション</span></div>
-            <div class="button-row">
-              <button type="button" data-mode="static" aria-pressed="true">静止</button>
-              <button type="button" data-mode="physics" aria-pressed="false">髪揺れ</button>
-              <button type="button" data-mode="idle-physics" aria-pressed="false">全身＋髪</button>
-            </div>
-            <p class="mode-note">自動まばたきは、どのモーションでも上の設定に従います。</p>
-          </div>
-          <div class="field tuning-panel">
-            <div class="field-head"><span>動きの強さ</span><output id="tuning-preset-value">標準</output></div>
-            <div class="preset-row" aria-label="モーションプリセット">
-              <button type="button" data-motion-preset="calm" aria-pressed="false">おだやか</button>
-              <button type="button" data-motion-preset="standard" aria-pressed="true">標準</button>
-              <button type="button" data-motion-preset="active" aria-pressed="false">よく動く</button>
-            </div>
-            <details class="tuning-details">
-              <summary>動きの強さを細かく調整</summary>
-              <div class="tuning-grid">
-                <label class="tuning-item" for="motion-intensity">
-                  <span class="field-head"><span>全体の強度</span><output id="motion-intensity-value">100%</output></span>
-                  <input id="motion-intensity" type="range" min="0" max="150" step="5" value="100" />
-                </label>
-                <label class="tuning-item" for="idle-scale">
-                  <span class="field-head"><span>全身アイドル</span><output id="idle-scale-value">100%</output></span>
-                  <input id="idle-scale" type="range" min="0" max="150" step="5" value="100" />
-                </label>
-                <label class="tuning-item" for="breath-scale">
-                  <span class="field-head"><span>呼吸</span><output id="breath-scale-value">100%</output></span>
-                  <input id="breath-scale" type="range" min="0" max="150" step="5" value="100" />
-                </label>
-                <label class="tuning-item" for="hair-wind-scale">
-                  <span class="field-head"><span>髪に当たる風</span><output id="hair-wind-scale-value">100%</output></span>
-                  <input id="hair-wind-scale" type="range" min="0" max="150" step="5" value="100" />
-                </label>
-                <label class="tuning-item" for="hair-amplitude-scale">
-                  <span class="field-head"><span>髪の揺れ幅</span><output id="hair-amplitude-scale-value">100%</output></span>
-                  <input id="hair-amplitude-scale" type="range" min="0" max="150" step="5" value="100" />
-                </label>
-                <label class="tuning-item" for="hair-softness-scale">
-                  <span class="field-head"><span>髪の柔らかさ</span><output id="hair-softness-scale-value">100%</output></span>
-                  <input id="hair-softness-scale" type="range" min="0" max="120" step="5" value="100" />
-                </label>
-                <label class="tuning-item" for="drag-scale">
-                  <span class="field-head"><span>移動時の慣性</span><output id="drag-scale-value">100%</output></span>
-                  <input id="drag-scale" type="range" min="0" max="150" step="5" value="100" />
-                </label>
-              </div>
-            </details>
-            <p class="tuning-note">プリセットを選んだあと、必要な項目だけ微調整できます。0%でその成分を止められます。</p>
-          </div>
-          <details id="advanced-parameters" class="advanced-panel">
-            <summary><span>細かい設定</span><span class="parameter-count">32項目</span></summary>
-            <div class="advanced-content">
-              <div class="advanced-intro">
-                <p>顔や体の向き、目・口・髪の動き方を項目ごとに調整できます。目と口の開閉は上の操作が優先されます。</p>
-                <button id="advanced-reset" type="button">最初の値に戻す</button>
-              </div>
-              <div id="advanced-parameter-groups"></div>
-            </div>
-          </details>
-          </div>
-          <pre id="report"></pre>
         </aside>
       </div>
     </main>
-    <script src="./rigger.js"></script>
     <script type="module" src="./src/main.ts"></script>
   </body>
 </html>
