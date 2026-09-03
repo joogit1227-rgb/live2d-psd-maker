@@ -16,6 +16,7 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 - 左右分割候補生成（`split-lr --adopt|--reject`、元レイヤー保持）
 - ポーズ分割（DWPose + connected-components、`scripts/pose_split.py`）による腕/脚/足の細分化候補生成と PSD 統合（accept 時のみ細分化・ambiguous 時は粗いレイヤー維持）
 - WebUI でのポーズ分割レビュー（品質状態表示・ArmL/ArmR の「細分化/粗い」切替・`pose-overrides.json` による永続化）
+- WebUI での candidate プレビュー（粗い Arm / UpperArm / Forearm / Hand / Thigh / LowerLeg / Foot のサムネイル・クリック拡大・effective による active 表示）
 - 口・閉じ目修復（`repair --expressions` / `--layer-overrides`）
 - WebUI レイヤー編集（表示/非表示・順序・単独表示・必須チェック・元画像比較・PSD再生成）
 - QA ゲート（`productionReady` は構造+表情登録の自動判定）
@@ -167,4 +168,29 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 
 ---
 
-NEXT ACTION: 次 Phase 候補は (1) 脚の coarse/subdivided 切替（layer-contract への粗い脚レイヤー追加が必要）(2) candidate プレビュー・関節編集 (3) 別キャラクター（新規 See-through）での総合検証 (4) Rig Assistant 連携（parent メタデータ活用）
+## Candidate プレビュー Phase（実装完了 2026-09-03 / feat(webui): add pose candidate previews）
+
+- WebUI の「ポーズ分割」パネルに **candidate サムネイル表示**を追加（閲覧専用）
+  - 腕: 実際の粗い Arm source + UpperArm / Forearm / Hand
+  - 脚: Thigh / LowerLeg / Foot
+  - accepted candidate のみ画像表示、ambiguous / unavailable 等で PNG が無い部位は「候補なし」
+  - サムネイル **クリックで簡易オーバーレイ拡大**
+- **粗い Arm は「実際に使用している source」を表示**（`firstExistingSource` の結果）
+  - `handwear-l.png` / `handwear-r.png` が存在するケースはそれを使用
+  - `handwear.png` 全体に fallback しているケースはラベルを **「元 Arm 全体」** と表示（左右個別でないことを明示）
+- **active 表示はサーバーが返す `effective` に基づく**（フロントで coarse/subdivided 判定を再実装しない）
+  - `GET /api/jobs/{jobId}/pose` が `effective: { ArmL: {state, source}, ArmR: ... }` を返す
+  - 計算は `resolvePoseContract` + `resolveArmEffective`（finalize / rebuild / preview で同一）
+- **`GET /api/jobs/{jobId}/layer-image/{fileName}`** を追加
+  - `.png` のみ許可、`..` / `/` / `\` 禁止、`path.resolve()` 後も `processed/layers` 配下であることを検証
+  - URL 生成は `encodeURIComponent(fileName)`
+- **ソース解決ロジックを共有**: `buildPsd` / `firstExistingSource` / `resolveArmEffective` が同じ `firstExistingSource` を使い、採用ソースが PSD 組み立てとプレビューでドリフトしない
+- 回帰: `npm test` 17 pass / `webui tsc --noEmit` exit 0 / rebuild → productionReady=true
+- 検証: gen-678f647e（全 candidate 表示）・armbent（accepted 側のみ candidate 表示 / ambiguous 側は粗い Arm）・overlap（両腕粗い Arm + 脚 candidate）・override 変更で active が切替・不正画像パスは 404
+
+### 現状の制約（将来対応）
+- 関節編集・画像編集・再推定・脚の coarse/subdivided 切替は未実装（閲覧のみ）
+
+---
+
+NEXT ACTION: 次 Phase 候補は (1) 脚の coarse/subdivided 切替（layer-contract への粗い脚レイヤー追加が必要）(2) 関節編集・画像編集 (3) 別キャラクター（新規 See-through、腕を曲げた/重なるポーズ）での追加検証（画像があれば）(4) Rig Assistant 連携（parent メタデータ活用）
