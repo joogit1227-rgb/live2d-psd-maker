@@ -146,6 +146,28 @@
         .control-panel { padding: 22px 16px 38px; border-top: 1px solid #3c4355; border-left: 0; overflow: visible; }
         button, .file-button { min-height: 44px; }
       }
+      .pose-panel { margin: 10px 0 0; border: 1px solid #3c4355; border-radius: 8px; background: #131826; }
+      .pose-panel summary { padding: 8px 10px; cursor: pointer; color: #dce4f5; font-size: 12px; font-weight: 700; list-style: none; }
+      .pose-panel summary::before { content: '▸ '; color: #8f9ab7; }
+      .pose-panel[open] summary::before { content: '▾ '; }
+      .pose-body { display: grid; gap: 8px; padding: 4px 10px 10px; }
+      .pose-body p { margin: 0; color: #8f9ab7; font-size: 11px; line-height: 1.5; }
+      .pose-arm-row { display: grid; gap: 6px; padding: 7px 8px; border: 1px solid #2c3342; border-radius: 6px; background: #1a2130; }
+      .pose-arm-head { display: flex; align-items: center; gap: 8px; }
+      .pose-arm-name { font-weight: 700; font-size: 12px; color: #e8edf9; }
+      .pose-badge { padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 800; white-space: nowrap; }
+      .pose-badge.accepted { color: #0d1d18; background: #71efb3; }
+      .pose-badge.low-confidence { color: #3a2c0d; background: #ffd479; }
+      .pose-badge.ambiguous { color: #0d1019; background: #9aa3b5; }
+      .pose-badge.unavailable { color: #fff; background: #e06b7a; }
+      .pose-badge.auto { color: #c8d3ea; background: #2b3447; }
+      .pose-arm-note { color: #8f9ab7; font-size: 11px; line-height: 1.45; }
+      .pose-choice { display: flex; gap: 12px; font-size: 12px; color: #dce4f5; }
+      .pose-choice label { display: flex; gap: 5px; align-items: center; cursor: pointer; }
+      .pose-choice input:disabled + span { opacity: .45; cursor: not-allowed; }
+      .pose-legs { display: grid; gap: 3px; padding: 7px 8px; border: 1px solid #2c3342; border-radius: 6px; background: #1a2130; font-size: 11px; color: #b7c1d8; }
+      .pose-legs-title { font-weight: 700; color: #dce4f5; }
+      .pose-leg-item { display: flex; gap: 6px; align-items: center; }
     </style>
   </head>
   <body data-avatar-ready="false" data-file-load-state="waiting">
@@ -207,6 +229,10 @@
               <h2 class="panel-title">レイヤーを編集</h2>
               <button id="layer-rebuild" type="button">PSDを再生成</button>
             </div>
+            <details id="pose-panel" class="pose-panel">
+              <summary>ポーズ分割（腕の採用方法）</summary>
+              <div id="pose-body" class="pose-body">ポーズ情報を読み込んでいます…</div>
+            </details>
             <div id="layer-required" class="layer-required">レイヤー情報を読み込んでいます…</div>
             <div class="layer-compare-row">
               <button id="layer-compare-toggle" type="button" aria-pressed="false">元画像と比較</button>

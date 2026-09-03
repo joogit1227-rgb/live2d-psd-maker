@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { defineConfig } from 'vite';
-import { buildPsd } from '../src/psd.mjs';
+import { buildPsd, applyPoseOverrides, resolvePoseContract } from '../src/psd.mjs';
 import { loadLayerContract, loadLayerMap, writeJson } from '../src/utils.mjs';
 
 // 生成済み PSD の一覧・取得と、レイヤー編集の書き込み API を提供する Vite プラグイン。
@@ -153,11 +153,21 @@ function listLayers(jobRoot) {
 }
 
 function rebuildPsd(jobRoot, jobId) {
-  const contract = resolveContract(jobRoot);
+  const jobManifest = readJson(path.join(jobRoot, 'job.json')) ?? {};
+  const isLive2d = jobManifest?.result?.contract === 'live2d';
+  const baseContract = resolveContract(jobRoot);
   const edits = readLayerEdits(jobRoot);
   const layerDir = path.join(jobRoot, 'processed', 'layers');
   const output = path.join(jobRoot, 'output', `${jobId}.psd`);
   const reportFile = path.join(jobRoot, 'reports', 'psd-build.json');
+  // Pose split: resolve with user overrides so a WebUI rebuild keeps the
+  // subdivided layers exactly like the CLI finalize path (shared logic).
+  let contract = baseContract;
+  const rigManifest = readJson(path.join(jobRoot, 'processed', 'pose', 'rig-manifest.json'));
+  if (isLive2d && rigManifest) {
+    const overrides = readJson(path.join(jobRoot, 'processed', 'pose', 'pose-overrides.json')) ?? {};
+    contract = resolvePoseContract(baseContract, rigManifest, overrides);
+  }
   const build = buildPsd({ layerDir, output, reportFile, contract, edits });
   return {
     psd: output,
@@ -220,6 +230,48 @@ function layersEditorMiddleware(request, response, next) {
     response.setHeader('Content-Type', /\.png$/i.test(source) ? 'image/png' : /\.jpe?g$/i.test(source) ? 'image/jpeg' : 'image/webp');
     response.setHeader('Cache-Control', 'no-store');
     fs.createReadStream(file).pipe(response);
+    return;
+  }
+  if (request.method === 'GET' && resource === 'pose') {
+    const poseRoot = path.join(jobRoot, 'processed', 'pose');
+    sendJson(response, {
+      rig: readJson(path.join(poseRoot, 'rig-manifest.json')),
+      landmarks: readJson(path.join(poseRoot, 'pose-landmarks.json')),
+      overrides: readJson(path.join(poseRoot, 'pose-overrides.json')) ?? {},
+    });
+    return;
+  }
+  if (request.method === 'POST' && resource === 'pose/choice') {
+    void readRequestBody(request).then((body) => {
+      try {
+        if (!body || typeof body !== 'object') throw new Error('Expected { ArmL?, ArmR? }');
+        const overrides = {};
+        for (const side of ['L', 'R']) {
+          const value = body[`Arm${side}`];
+          if (value === undefined || value === null) continue;
+          if (value !== 'coarse' && value !== 'subdivided') {
+            throw new Error(`Arm${side} must be "coarse" or "subdivided"`);
+          }
+          overrides[`Arm${side}`] = value;
+        }
+        // Server-side validation: "subdivided" is only accepted when all three
+        // candidates of that side are accepted in the rig manifest.
+        const rig = readJson(path.join(jobRoot, 'processed', 'pose', 'rig-manifest.json'));
+        let refused = [];
+        if (rig) {
+          const result = applyPoseOverrides(rig, overrides);
+          refused = result.refused;
+          for (const side of refused) delete overrides[side];
+        }
+        const poseRoot = path.join(jobRoot, 'processed', 'pose');
+        fs.mkdirSync(poseRoot, { recursive: true });
+        writeJson(path.join(poseRoot, 'pose-overrides.json'), overrides);
+        sendJson(response, { overrides, refused });
+      } catch (error) {
+        response.statusCode = 400;
+        response.end(error instanceof Error ? error.message : 'Bad request');
+      }
+    });
     return;
   }
   if (request.method === 'POST' && resource === 'layers/visibility') {

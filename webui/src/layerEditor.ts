@@ -21,6 +21,37 @@ interface RebuildResult {
   sha256: string;
 }
 
+type PoseQuality = 'accepted' | 'low-confidence' | 'ambiguous' | 'unavailable';
+type ArmChoice = 'coarse' | 'subdivided';
+
+interface PoseCandidate {
+  target: string;
+  part: string;
+  parent: string | null;
+  quality: PoseQuality;
+  characterSide: string;
+  imageSide: string;
+  pixels: number;
+}
+
+interface PoseData {
+  rig: { candidates?: PoseCandidate[] } | null;
+  landmarks: unknown;
+  overrides: Partial<Record<'ArmL' | 'ArmR', ArmChoice>>;
+}
+
+interface PoseChoiceResponse {
+  overrides: PoseData['overrides'];
+  refused: string[];
+}
+
+const POSE_QUALITY_LABEL: Record<PoseQuality, string> = {
+  accepted: '採用',
+  'low-confidence': '低信頼',
+  ambiguous: '判定不能',
+  unavailable: '利用不可',
+};
+
 function jobIdFromPsdValue(value: string): string | null {
   // select の value は jobsRoot からの相対パスを base64url 化した PSD id。
   // 例: "qa-generated-preview/output/qa-generated-preview.psd" -> "qa-generated-preview"
@@ -68,8 +99,174 @@ export function initLayerEditor(): void {
       required = data.required;
       renderRequired();
       renderList();
+      void loadPose(jobId);
     } catch (error) {
       requiredNode.textContent = error instanceof Error ? error.message : 'レイヤー情報を読み込めませんでした';
+    }
+  }
+
+  // ---- pose split panel ----
+  const poseBody = document.querySelector<HTMLElement>('#pose-body')!;
+  let poseOverrides: PoseData['overrides'] = {};
+
+  function candidateByPart(side: 'L' | 'R', rig: PoseData['rig']) {
+    const map = new Map<string, PoseCandidate>();
+    for (const c of rig?.candidates ?? []) map.set(c.target, c);
+    return (part: string) => map.get(`${part}_${side}`);
+  }
+
+  async function loadPose(jobId: string): Promise<void> {
+    poseBody.replaceChildren();
+    poseBody.textContent = 'ポーズ情報を読み込んでいます…';
+    try {
+      const data = await fetchJson<PoseData>(`/api/jobs/${encodeURIComponent(jobId)}/pose`);
+      poseOverrides = data.overrides ?? {};
+      renderPose(data);
+    } catch {
+      poseBody.textContent = 'この PSD にはポーズ分割情報がありません。';
+    }
+  }
+
+  function renderPose(data: PoseData): void {
+    poseBody.replaceChildren();
+    const rig = data.rig;
+    if (!rig?.candidates?.length) {
+      const p = document.createElement('p');
+      p.textContent = 'この PSD にはポーズ分割情報がありません（finalize でポーズ分割が実行されませんでした）。';
+      poseBody.append(p);
+      return;
+    }
+    const hint = document.createElement('p');
+    hint.textContent = '腕は「細分化を使う」と「元の Arm を使う」を切り替えられます。脚は表示のみです。';
+    poseBody.append(hint);
+
+    for (const side of ['L', 'R'] as const) {
+      const arm = `Arm${side}` as const;
+      const byPart = candidateByPart(side, rig);
+      const parts: Array<[string, PoseCandidate | undefined]> = [
+        ['上腕', byPart('UpperArm')],
+        ['前腕', byPart('Forearm')],
+        ['手', byPart('Hand')],
+      ];
+      if (!parts.some(([, c]) => c)) continue;
+      const subdividedAvailable = parts.every(([, c]) => c?.quality === 'accepted');
+      const override = poseOverrides[arm];
+
+      const row = document.createElement('div');
+      row.className = 'pose-arm-row';
+      const head = document.createElement('div');
+      head.className = 'pose-arm-head';
+      const name = document.createElement('span');
+      name.className = 'pose-arm-name';
+      name.textContent = `Arm${side}（キャラクター本人の${side === 'L' ? '左' : '右'}腕）`;
+      head.append(name);
+      const autoBadge = document.createElement('span');
+      autoBadge.className = 'pose-badge auto';
+      const effectiveSubdivided = subdividedAvailable && override !== 'coarse';
+      autoBadge.textContent = override === 'coarse'
+        ? '手動: 粗い Arm'
+        : override === 'subdivided'
+          ? '手動: 細分化'
+          : effectiveSubdivided ? '自動: 細分化' : '自動: 粗い Arm';
+      head.append(autoBadge);
+      row.append(head);
+
+      for (const [label, c] of parts) {
+        const badge = document.createElement('span');
+        badge.className = `pose-badge ${c?.quality ?? 'unavailable'}`;
+        badge.textContent = `${label}: ${c ? POSE_QUALITY_LABEL[c.quality] : '候補なし'}`;
+        row.append(badge);
+      }
+
+      const choice = document.createElement('div');
+      choice.className = 'pose-choice';
+      const mkRadio = (value: ArmChoice, text: string) => {
+        const lab = document.createElement('label');
+        const input = document.createElement('input');
+        input.type = 'radio';
+        input.name = `pose-arm-${side}`;
+        input.value = value;
+        if (value === 'subdivided' && !subdividedAvailable) input.disabled = true;
+        input.checked = override === value;
+        input.addEventListener('change', () => {
+          if (input.checked) void setArmChoice(arm, value);
+        });
+        const span = document.createElement('span');
+        span.textContent = text;
+        lab.append(input, span);
+        choice.append(lab);
+      };
+      mkRadio('subdivided', '細分化を使う');
+      mkRadio('coarse', '元の Arm を使う');
+      const autoButton = document.createElement('button');
+      autoButton.type = 'button';
+      autoButton.textContent = '自動に戻す';
+      autoButton.disabled = override === undefined;
+      autoButton.addEventListener('click', () => void setArmChoice(arm, null));
+      choice.append(autoButton);
+      row.append(choice);
+
+      if (!subdividedAvailable) {
+        const note = document.createElement('div');
+        note.className = 'pose-arm-note';
+        note.textContent = '細分化候補が揃っていないため「細分化を使う」は選べません。粗い Arm を維持します。';
+        row.append(note);
+      }
+      poseBody.append(row);
+    }
+
+    const legParts = ['Thigh', 'LowerLeg', 'Foot'] as const;
+    const hasLegs = ['L', 'R'].some((side) =>
+      legParts.some((part) => candidateByPart(side as 'L' | 'R', rig)(part)));
+    if (hasLegs) {
+      const legs = document.createElement('div');
+      legs.className = 'pose-legs';
+      const title = document.createElement('span');
+      title.className = 'pose-legs-title';
+      title.textContent = '脚・足（表示のみ・切り替えは将来対応）';
+      legs.append(title);
+      for (const side of ['L', 'R'] as const) {
+        for (const part of legParts) {
+          const c = candidateByPart(side, rig)(part);
+          if (!c) continue;
+          const item = document.createElement('span');
+          item.className = 'pose-leg-item';
+          const badge = document.createElement('span');
+          badge.className = `pose-badge ${c.quality}`;
+          badge.textContent = POSE_QUALITY_LABEL[c.quality];
+          item.append(`${part}_${side}: `, badge);
+          legs.append(item);
+        }
+      }
+      poseBody.append(legs);
+    }
+  }
+
+  async function setArmChoice(arm: 'ArmL' | 'ArmR', value: ArmChoice | null): Promise<void> {
+    if (!currentJob) return;
+    const body: Record<string, ArmChoice | null> = { ...poseOverrides };
+    if (value === null) delete body[arm];
+    else body[arm] = value;
+    try {
+      const result = await fetchJson<PoseChoiceResponse>(
+        `/api/jobs/${encodeURIComponent(currentJob)}/pose/choice`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+      );
+      poseOverrides = result.overrides;
+      if (result.refused.length > 0) {
+        const p = document.createElement('p');
+        p.textContent = `選択を反映できませんでした: ${result.refused.join(', ')}（細分化候補が揃っていないため粗い Arm を維持します）`;
+        poseBody.append(p);
+      }
+      await loadPose(currentJob);
+    } catch (error) {
+      const p = document.createElement('p');
+      p.textContent = error instanceof Error ? error.message : '選択を保存できませんでした';
+      poseBody.append(p);
     }
   }
 

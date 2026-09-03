@@ -183,6 +183,54 @@ export function expandPoseContract(baseContract, rigManifest) {
   return { ...baseContract, layers };
 }
 
+const ARM_PARTS = ['UpperArm', 'Forearm', 'Hand'];
+
+/**
+ * Apply user overrides to a copy of the rig manifest quality.
+ *
+ * overrides: { ArmL?: 'coarse'|'subdivided', ArmR?: 'coarse'|'subdivided' }
+ *   - 'coarse'   -> force that side's arm candidates to non-accepted so the
+ *                   coarse ArmL/ArmR entry is kept by expandPoseContract.
+ *   - 'subdivided' -> only honoured when all three candidates are accepted;
+ *                   otherwise the override is ignored (side stays automatic).
+ *
+ * Returns { manifest, refused } where `refused` lists overrides that could not
+ * be applied (e.g. subdivided requested while candidates are missing).
+ */
+export function applyPoseOverrides(rigManifest, overrides = {}) {
+  const candidates = (rigManifest.candidates || []).map((c) => ({ ...c }));
+  const byTarget = new Map(candidates.map((c) => [c.target, c]));
+  const refused = [];
+  for (const side of ['L', 'R']) {
+    const arm = overrides[`Arm${side}`];
+    if (!arm) continue;
+    if (arm === 'coarse') {
+      for (const part of ARM_PARTS) {
+        const c = byTarget.get(`${part}_${side}`);
+        if (c && c.quality === 'accepted') c.quality = 'ambiguous';
+      }
+    } else if (arm === 'subdivided') {
+      const allAccepted = ARM_PARTS.every(
+        (part) => byTarget.get(`${part}_${side}`)?.quality === 'accepted',
+      );
+      if (!allAccepted) refused.push(`Arm${side}`);
+    }
+  }
+  return { manifest: { ...rigManifest, candidates }, refused };
+}
+
+/**
+ * Resolve a base layer contract to its final PSD layer set.
+ *
+ * Priority: user override -> automatic quality (rig manifest) -> coarse fallback.
+ * Shared by the CLI finalize pipeline and the WebUI rebuild path so the two
+ * never drift.
+ */
+export function resolvePoseContract(baseContract, rigManifest, overrides = {}) {
+  const { manifest } = applyPoseOverrides(rigManifest, overrides);
+  return expandPoseContract(baseContract, manifest);
+}
+
 export function buildPsd({ layerDir, output, reportFile, previewPlaceholders = false, contract = loadLayerMap(), edits = null }) {
   const map = contract;
   const sourceCandidates = (entry) => (Array.isArray(entry.sources) ? entry.sources : [entry.source]);

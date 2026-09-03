@@ -278,6 +278,15 @@ def split_footwear(footwear, kps, overlap_px):
 
 # image-side -> character-side naming (front-facing: mirror)
 SIDE_MIRROR = {"L": "R", "R": "L"}
+# Character-side parent chain for future Rig Assistant use (PSD stays flat).
+PART_PARENT = {
+    "UpperArm": None,
+    "Forearm": "UpperArm",
+    "Hand": "Forearm",
+    "Thigh": None,
+    "LowerLeg": "Thigh",
+    "Foot": "LowerLeg",
+}
 
 
 def layer_pixels(img):
@@ -363,9 +372,12 @@ def main():
 
     def add_candidate(part, image_side, quality, pixels, source_layer):
         char_side = SIDE_MIRROR[image_side]
+        parent_part = PART_PARENT.get(part)
+        parent = f"{parent_part}_{char_side}" if parent_part else None
         manifest.append({
             "target": f"{part}_{char_side}",
             "part": part,
+            "parent": parent,
             "sourceLayer": source_layer,
             "imageSide": image_side,
             "characterSide": char_side,

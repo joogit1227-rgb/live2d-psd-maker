@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { buildPsd, expandPoseContract, readPngRgba, splitImageLeftRight, writePngRgba } from './psd.mjs';
+import { buildPsd, resolvePoseContract, readPngRgba, splitImageLeftRight, writePngRgba } from './psd.mjs';
 import { listJobs, loadJob, prepareJob, updateJob } from './job.mjs';
 import { runQa } from './qa.mjs';
 import { INFERENCE_BACKENDS, resolveInferenceBackend } from './inference.mjs';
@@ -202,9 +202,13 @@ function assembleArtifacts({ jobId, root, options, outputPsd, layerDir, reportsR
   // 既定契約は Live2D。Anime2.5 互換は明示的に --contract anime25 で選ぶ。
   let contract = options['contract'] === 'anime25' ? loadLayerMap() : loadLayerContract();
   // ポーズ分割が成功したら、ArmL/ArmR を accepted な細分化レイヤーへ置換し、
-  // 脚（Thigh/LowerLeg/Foot）を Bottomwear の後ろへ追加する。
+  // 脚（Thigh/LowerLeg/Foot）を Bottomwear の後ろへ追加する。WebUI の
+  // rebuild と同じ resolvePoseContract を使い、ユーザー override があれば
+  // それを優先する（自動判定 → 粗い Arm fallback の順）。
   if (rigManifest && options['contract'] !== 'anime25') {
-    contract = expandPoseContract(contract, rigManifest);
+    const poseOverridesFile = path.join(root, 'processed', 'pose', 'pose-overrides.json');
+    const overrides = fs.existsSync(poseOverridesFile) ? readJson(poseOverridesFile) : {};
+    contract = resolvePoseContract(contract, rigManifest, overrides);
   }
   emitJsonl(options, { type: 'stage', stage: 'psd_build' });
   const build = buildPsd({
