@@ -48,7 +48,7 @@ provide a transparent PNG on the same canvas that contains only the mouth, and
 run:
 
 ```bash
-npm run still2rig-psd -- repair <job> --expressions <dir-with-mouth.png>
+npm run live2d4psd -- repair <job> --expressions <dir-with-mouth.png>
 ```
 
 The supplied mouth must match the PSD canvas dimensions and should contain the

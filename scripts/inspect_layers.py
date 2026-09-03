@@ -78,7 +78,7 @@ def collect_psd_sources(psd_file: Path) -> tuple[dict[str, Path], str, tempfile.
     if not psd_file.is_file():
         raise FileNotFoundError(psd_file)
     psd = PSDImage.open(psd_file)
-    temp = tempfile.TemporaryDirectory(prefix="still2rig-psd-layers-")
+    temp = tempfile.TemporaryDirectory(prefix="live2d4psd-layers-")
     temp_dir = Path(temp.name)
     sources = {}
     for layer in psd:

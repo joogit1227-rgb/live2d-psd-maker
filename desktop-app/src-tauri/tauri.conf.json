@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "still2rig-psd-desktop",
+  "productName": "live2d4psd-desktop",
   "version": "0.1.0",
-  "identifier": "local.still2rig.psd",
+  "identifier": "local.live2d4psd.psd",
   "build": {
     "frontendDist": "../src"
   },
@@ -10,7 +10,7 @@
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "Still2Rig PSD（ローカル変換）",
+        "title": "Live2D4PSD（ローカル変換）",
         "width": 960,
         "height": 720
       }

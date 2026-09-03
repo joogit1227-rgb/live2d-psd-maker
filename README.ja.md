@@ -1,16 +1,16 @@
-# Still2Rig PSD
+# Live2D4PSD
 
 1枚のアニメキャラクター静止画像を、CodexとローカルのSee-through GPU実行で分解し、
 構造検証済みPSDへ仕上げ、組み込みWebUIですぐに確認するためのプロジェクトです。
 
 [English README](README.md)
 
-![レイヤーPSDのキャラクターと動作設定を表示したStill2Rig PSDのWebUI](docs/assets/still2rig-psd-webui-preview.webp)
+![レイヤーPSDのキャラクターと動作設定を表示したLive2D4PSDのWebUI](docs/assets/live2d4psd-webui-preview.webp)
 
 生成したPSDを組み込みWebUIで読み込み、目・口の切り替え、自動まばたき、髪・全身の
 動き、表示位置、拡大縮小を確認できます。
 
-Still2Rig PSDは、Codexから使うことを前提にしています。画像を添付して変換を
+Live2D4PSDは、Codexから使うことを前提にしています。画像を添付して変換を
 依頼すると、Codexがジョブの準備、固定リビジョンのSee-throughをローカルGPUで実行、
 返ってきたレイヤーとハッシュの検証、PSD組み立て、品質確認まで進めます。ローカル
 See-through環境の管理と、元画像にない正しい表情素材の用意はユーザーが行います。
@@ -58,7 +58,7 @@ PNG、JPEG、WebPのアニメキャラクター画像を添付するか、ロー
 伝えて、次のように依頼します。
 
 ```text
-$still2rig-psd を使って、このアニメキャラクターの静止画像を、ローカル
+$live2d4psd を使って、このアニメキャラクターの静止画像を、ローカル
 See-through実行で検証済みレイヤーPSDに変換してください。
 品質確認まで進めて、最後にプレビューの開き方を教えてください。
 ```
@@ -139,19 +139,19 @@ See-throughチェックアウトとvenvは、既定でGit管理対象外です�
 コマンドを直接利用できます。
 
 ```bash
-npm run still2rig-psd -- prepare ./character.png --name demo
-npm run still2rig-psd -- run demo --backend local
-npm run still2rig-psd -- status demo
-npm run still2rig-psd -- finalize demo --expressions /path/to/expression-layers
-npm run still2rig-psd -- repair demo --expressions /path/to/repaired-expression-layers
+npm run live2d4psd -- prepare ./character.png --name demo
+npm run live2d4psd -- run demo --backend local
+npm run live2d4psd -- status demo
+npm run live2d4psd -- finalize demo --expressions /path/to/expression-layers
+npm run live2d4psd -- repair demo --expressions /path/to/repaired-expression-layers
 ```
 
 See-throughを実行する代わりに、`finalize`/`repair`は既存PSDや、キャンバス全体の
 透過PNGレイヤー群をレイヤー源として読み込めます。
 
 ```bash
-npm run still2rig-psd -- finalize demo --from-psd /path/to/existing.psd
-npm run still2rig-psd -- finalize demo --from-layers /path/to/layer-pngs
+npm run live2d4psd -- finalize demo --from-psd /path/to/existing.psd
+npm run live2d4psd -- finalize demo --from-layers /path/to/layer-pngs
 ```
 
 どちらもSee-through経路と同じ「正規化レイヤー集合」（`processed/layers/` +
@@ -168,9 +168,9 @@ acceptedのとき、その層を置き換えます。
 単一レイヤーは、元を壊さずに左右分割の「候補」として生成できます。
 
 ```bash
-npm run still2rig-psd -- split-lr demo --layer handwear.png          # 候補生成
-npm run still2rig-psd -- split-lr demo --layer handwear.png --adopt  # 採用
-npm run still2rig-psd -- split-lr demo --layer handwear.png --reject # 取消
+npm run live2d4psd -- split-lr demo --layer handwear.png          # 候補生成
+npm run live2d4psd -- split-lr demo --layer handwear.png --adopt  # 採用
+npm run live2d4psd -- split-lr demo --layer handwear.png --reject # 取消
 ```
 
 元レイヤーは保持されます。候補は`processed/layer-splits/`に置かれ、
@@ -193,7 +193,7 @@ npm run still2rig-psd -- split-lr demo --layer handwear.png --reject # 取消
 
 ## ライセンス
 
-Still2Rig PSDはMITライセンスです。See-throughは別個のApache-2.0プロジェクトで、
+Live2D4PSDはMITライセンスです。See-throughは別個のApache-2.0プロジェクトで、
 固定リビジョンをローカルで実行します。外部ツールがダウンロードするモデルには、
 追加の利用条件が設定されている場合があります。
 

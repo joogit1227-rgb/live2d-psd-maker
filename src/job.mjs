@@ -31,7 +31,7 @@ function verifyMagic(file, extension) {
 }
 
 export function prepareJob(inputValue, requestedName) {
-  if (!inputValue) throw new Error('Usage: still2rig-psd prepare IMAGE [--name JOB]');
+  if (!inputValue) throw new Error('Usage: live2d4psd prepare IMAGE [--name JOB]');
   const input = path.resolve(inputValue);
   const stat = fs.statSync(input);
   if (!stat.isFile()) throw new Error('Input must be a regular file.');

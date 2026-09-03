@@ -75,7 +75,7 @@ test('runs prepare, local result, and finalize through the public CLI', () => {
   }
   fs.writeFileSync(path.join(importedRoot, 'run-manifest.json'), JSON.stringify({
     schemaVersion: 1,
-    producer: 'Still2Rig PSD test fixture',
+    producer: 'Live2D4PSD test fixture',
     jobId,
     input: { file: 'source.png', sha256: manifest.input.sha256 },
     seeThrough: { revision: manifest.inference.revision },
@@ -85,7 +85,7 @@ test('runs prepare, local result, and finalize through the public CLI', () => {
   fs.mkdirSync(overrideDir);
   fs.copyFileSync(path.join(layerDir, 'topwear.png'), path.join(overrideDir, 'topwear.png'));
   const finalized = spawnSync('node', [
-    path.join(PROJECT_ROOT, 'bin', 'still2rig-psd.mjs'),
+    path.join(PROJECT_ROOT, 'bin', 'live2d4psd.mjs'),
     'finalize', jobId,
     '--layer-overrides', overrideDir,
   ], {
@@ -103,7 +103,7 @@ test('runs prepare, local result, and finalize through the public CLI', () => {
   assert.deepEqual(inspection.layerOverrides, ['topwear.png']);
 
   const repaired = spawnSync('node', [
-    path.join(PROJECT_ROOT, 'bin', 'still2rig-psd.mjs'),
+    path.join(PROJECT_ROOT, 'bin', 'live2d4psd.mjs'),
     'repair', jobId,
     '--layer-overrides', overrideDir,
   ], {
@@ -127,7 +127,7 @@ test('finalizes from a PNG layer directory (--from-layers)', () => {
   const jobDir = path.join(STATE_ROOT, 'jobs', jobId);
   roots.push(jobDir);
   const finalized = spawnSync('node', [
-    path.join(PROJECT_ROOT, 'bin', 'still2rig-psd.mjs'),
+    path.join(PROJECT_ROOT, 'bin', 'live2d4psd.mjs'),
     'finalize', jobId,
     '--from-layers', layerDir,
   ], { cwd: PROJECT_ROOT, encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 });
@@ -150,7 +150,7 @@ test('finalizes with the Live2D contract by default', () => {
   const jobDir = path.join(STATE_ROOT, 'jobs', jobId);
   roots.push(jobDir);
   const finalized = spawnSync('node', [
-    path.join(PROJECT_ROOT, 'bin', 'still2rig-psd.mjs'),
+    path.join(PROJECT_ROOT, 'bin', 'live2d4psd.mjs'),
     'finalize', jobId,
     '--from-layers', layerDir,
   ], { cwd: PROJECT_ROOT, encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 });
@@ -173,14 +173,14 @@ test('split-lr generates, adopts, and rejects a left/right split candidate', () 
   const jobDir = path.join(STATE_ROOT, 'jobs', jobId);
   roots.push(jobDir);
   const finalized = spawnSync('node', [
-    path.join(PROJECT_ROOT, 'bin', 'still2rig-psd.mjs'),
+    path.join(PROJECT_ROOT, 'bin', 'live2d4psd.mjs'),
     'finalize', jobId,
     '--from-layers', layerDir,
   ], { cwd: PROJECT_ROOT, encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 });
   assert.equal(finalized.status, 0, finalized.stderr);
 
   const split = spawnSync('node', [
-    path.join(PROJECT_ROOT, 'bin', 'still2rig-psd.mjs'),
+    path.join(PROJECT_ROOT, 'bin', 'live2d4psd.mjs'),
     'split-lr', jobId,
     '--layer', 'eyewhite.png',
   ], { cwd: PROJECT_ROOT, encoding: 'utf8' });
@@ -191,7 +191,7 @@ test('split-lr generates, adopts, and rejects a left/right split candidate', () 
   assert.ok(fs.existsSync(path.join(jobDir, 'processed', 'layer-splits', 'eyewhite-r.png')));
 
   const adopt = spawnSync('node', [
-    path.join(PROJECT_ROOT, 'bin', 'still2rig-psd.mjs'),
+    path.join(PROJECT_ROOT, 'bin', 'live2d4psd.mjs'),
     'split-lr', jobId,
     '--layer', 'eyewhite.png',
     '--adopt',
@@ -202,7 +202,7 @@ test('split-lr generates, adopts, and rejects a left/right split candidate', () 
   assert.ok(fs.existsSync(path.join(jobDir, 'processed', 'layers', 'eyewhite.png')));
 
   const reject = spawnSync('node', [
-    path.join(PROJECT_ROOT, 'bin', 'still2rig-psd.mjs'),
+    path.join(PROJECT_ROOT, 'bin', 'live2d4psd.mjs'),
     'split-lr', jobId,
     '--layer', 'eyewhite.png',
     '--reject',

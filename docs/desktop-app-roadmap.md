@@ -1,4 +1,4 @@
-# Still2Rig PSD デスクトップアプリ化ロードマップ
+# Live2D4PSD デスクトップアプリ化ロードマップ
 
 既存の「Live2D ローカル化ロードマップ」（`docs/live2d-local-roadmap.md`）とは目的が異なるため、別ファイルとして管理する。
 本ロードマップは、CLI 中心の現行構成を Tauri デスクトップアプリへ移行し、GitHub Releases で配布するまでの計画である。
@@ -79,8 +79,8 @@ Tauri → 同梱Node → 既存CLI → Python → PSD生成 が実際に動作�
     - torch+cu128 のサイズ（モデルと合わせて十数GB）から、Python 実行環境の同梱は不現実的。
     - 候補（python-build-standalone / embeddable package + cu128 wheels）は調査のみとし、初回セットアップ画面での案内・DL は STEP 4 で実装。
   - **2-1C（最小疎通実証）: `desktop-app/` に最小 Tauri v2 アプリを実装**。
-    - Rust コマンド `run_cli`（既存 CLI `bin/still2rig-psd.mjs` を Node で spawn）と `run_sample`（サンプルレイヤー生成 → prepare → finalize で PSD 生成）を実装。
-    - Node のパスは環境変数 `STILL2RIG_PSD_NODE`、リポジトリルートは `STILL2RIG_PSD_ROOT`（未指定時は `src-tauri` の2つ上）で解決。同梱 sidecar への差し替え点を分離。
+    - Rust コマンド `run_cli`（既存 CLI `bin/live2d4psd.mjs` を Node で spawn）と `run_sample`（サンプルレイヤー生成 → prepare → finalize で PSD 生成）を実装。
+    - Node のパスは環境変数 `LIVE2D4PSD_NODE`、リポジトリルートは `LIVE2D4PSD_ROOT`（未指定時は `src-tauri` の2つ上）で解決。同梱 sidecar への差し替え点を分離。
     - 起動時の疎通プローブ（`[boot-probe] self-test`）を `tauri::Builder::setup` に追加。
     - Windows の `fs::canonicalize` が付与する `\\?\` 拡張パスを Node の argv が解釈できない問題を発見・解決（`project_root()` で除去）。
 
@@ -88,7 +88,7 @@ Tauri → 同梱Node → 既存CLI → Python → PSD生成 が実際に動作�
   - `cargo test`（`desktop-app/src-tauri`）: **2/2 パス**
     - `node_cli_reaches_node_and_python` — `self-test`（Node 到達）と `doctor`（Python 到達）が exit code 0。
     - `node_cli_generates_psd_from_sample_layers` — `prepare` → `finalize --from-layers` で既存 PSD 生成まで到達（出力ファイル確認）。
-  - `npm run desktop:dev`（`tauri dev`）: ウィンドウ「Still2Rig PSD（ローカル変換）」が開き、起動ログに `[boot-probe] self-test exit_code=0` を確認。
+  - `npm run desktop:dev`（`tauri dev`）: ウィンドウ「Live2D4PSD（ローカル変換）」が開き、起動ログに `[boot-probe] self-test exit_code=0` を確認。
   - 既存パイプラインへの影響なし（`npm test` / `self-test` / `doctor` は従来どおり成功）。
   - 備考: 同梱 Node（sidecar）のバンドル実装は STEP 2-2 以降で行う。今回の疎通は dev 環境の PATH 上の Node を使用。
 
@@ -173,7 +173,7 @@ Tauri → 同梱Node → 既存CLI → Python → PSD生成 が実際に動作�
 - **実装内容**:
   - 配置先は Tauri の AppData ディレクトリ配下:
     ```
-    Still2Rig/
+    Live2D4PSD/
     ├─ models/huggingface/   ← HF_HOME をここへ
     ├─ models/manifest.json  ← モデル名・revision・取得日時・必要ファイル・検証結果
     ├─ jobs/ / logs/ / settings.json
@@ -227,7 +227,7 @@ Tauri → 同梱Node → 既存CLI → Python → PSD生成 が実際に動作�
   - **モデル（約13GB）は非含有**。README に「インストーラー実行 → 初回セットアップ → 使用」の導線を記載。
 
 - **検証結果**: （2026-09-02 記録）
-  - `tauri build`（release）: `still2rig-psd-desktop_0.1.0_x64-setup.exe`（NSIS・26.6MB）と `_x64_en-US.msi`（40.6MB）を生成。
+  - `tauri build`（release）: `live2d4psd-desktop_0.1.0_x64-setup.exe`（NSIS・26.6MB）と `_x64_en-US.msi`（40.6MB）を生成。
   - リリース版 E2E（WebdriverIO + tauri-driver、APP_BINARY で release を指定）: 「起動時自己診断」テストが単独でパス（同梱 node.exe + リソースで self-test が exit 0）。
   - インストーラー構成: モデル非含有（node + JSソースのみ）。
   - 既存: `cargo test` 5/5・`npm test` 17/17・`self-test` ok・`doctor` ok。

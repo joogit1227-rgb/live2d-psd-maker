@@ -1,7 +1,7 @@
 # Live2D 用 PSD ローカル化ロードマップ
 
 1枚のキャラクター静止画から Live2D Cubism 用 PSD を作るための、ローカル完結型前処理ツールへ
-Still2Rig PSD を改修するロードマップ。本ファイルは「現在の実装を正」として、実コードと Git 状態から確認した内容を記録する。
+Live2D4PSD を改修するロードマップ。本ファイルは「現在の実装を正」として、実コードと Git 状態から確認した内容を記録する。
 
 > 注: デスクトップアプリ化（Tauri）は別ロードマップ `docs/desktop-app-roadmap.md` で管理する。
 
@@ -78,7 +78,7 @@ status [JOB] / self-test / doctor
 - `npm test` 17/17 パス（pipeline / contract / local / import）
 - `self-test` ok（anime* + live* の契約チェック 11 項目）
 - `doctor` ok（localSeeThrough リビジョン一致）
-- WebUI Playwright QA 全35チェック合格（`npm run qa --workspace @still2rig-psd/webui`）
+- WebUI Playwright QA 全35チェック合格（`npm run qa --workspace @live2d4psd/webui`）
 
 ## 現在の Git 状態
 - HEAD: `4b30298`（Phase 0 までコミット済み）

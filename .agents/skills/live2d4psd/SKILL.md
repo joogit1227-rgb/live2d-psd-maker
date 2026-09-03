@@ -1,9 +1,9 @@
 ---
-name: still2rig-psd
-description: Convert a user-provided static anime character image into a verified rig-ready PSD by running the pinned See-through revision locally on the user's GPU and coordinating the Still2Rig PSD job CLI. Use for Still2Rig PSD conversion, repair, or QA requests; do not use for unrelated PSD editing or general browser automation.
+name: live2d4psd
+description: Convert a user-provided static anime character image into a verified rig-ready PSD by running the pinned See-through revision locally on the user's GPU and coordinating the Live2D4PSD job CLI. Use for Live2D4PSD conversion, repair, or QA requests; do not use for unrelated PSD editing or general browser automation.
 ---
 
-# Still2Rig PSD
+# Live2D4PSD
 
 Use the project CLI as the source of truth for job state and raw See-through
 results. Run commands from the repository root.
@@ -14,7 +14,7 @@ results. Run commands from the repository root.
    global Codex configuration. Installing software still requires normal user
    approval. Confirm `localSeeThrough.ok` is true (pinned repository under
    `.still2rig-psd/see-through` and venv at `.still2rig-psd/see-venv`).
-2. Run `npm run still2rig-psd -- prepare <image> [--name <job>]`.
+2. Run `npm run live2d4psd -- prepare <image> [--name <job>]`.
 3. Confirm the copied input hash in `.still2rig-psd/jobs/<job>/job.json` before
    starting the local run.
 
@@ -23,7 +23,7 @@ results. Run commands from the repository root.
 Run:
 
 ```bash
-npm run still2rig-psd -- run <job> --backend local
+npm run live2d4psd -- run <job> --backend local
 ```
 
 This is a long GPU task (several tens of minutes at 1280px on a 16 GB GPU).
@@ -35,7 +35,7 @@ Python exception, or a missing output PSD; do not improvise around these.
 ## Finalize
 
 ```bash
-npm run still2rig-psd -- finalize <job>
+npm run live2d4psd -- finalize <job>
 ```
 
 If the user supplies a full-canvas, registered mouth part named `mouth.png` —

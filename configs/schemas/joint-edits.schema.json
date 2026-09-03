@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "still2rig-psd:schemas/joint-edits.schema.json",
-  "title": "Still2Rig PSD joint edits",
+  "$id": "live2d4psd:schemas/joint-edits.schema.json",
+  "title": "Live2D4PSD joint edits",
   "description": "Hand-corrected DWPose joint positions. Only edited joints are stored. When pose_split.py runs again (regenerate/finalize/repair) these coordinates override the detected ones and the joint is treated as manually confirmed (confidence=1.0).",
   "type": "object",
   "required": ["schemaVersion", "joints"],

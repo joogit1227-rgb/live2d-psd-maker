@@ -12,13 +12,13 @@ approved setup command must resolve any missing prerequisite.
 
 ## 2. Prepare an immutable job
 
-`still2rig-psd prepare` validates the image signature and size, copies it to the
+`live2d4psd prepare` validates the image signature and size, copies it to the
 ignored job directory, hashes it, and records the pinned inference configuration
 with `inference.backend` defaulting to `local`.
 
 ## 3. Run inference locally
 
-`still2rig-psd run JOB --backend local` verifies the job input hash and the local
+`live2d4psd run JOB --backend local` verifies the job input hash and the local
 See-through environment, then runs the pinned See-through revision with the
 configured resolution, depth resolution, steps, seed, and split options. The run
 can take several tens of minutes at 1280px and uses most of an NVIDIA GPU with
@@ -31,7 +31,7 @@ completes without a PSD output.
 
 ## 4. Finalize
 
-`still2rig-psd finalize` locates the semantic See-through layer directory, removes
+`live2d4psd finalize` locates the semantic See-through layer directory, removes
 small disconnected alpha noise, drops tiny optional false positives, merges
 provided full-canvas expression assets, assembles a back-to-front PSD, reads it
 back, and writes QA reports. Finalizing twice is refused so an existing result
@@ -46,7 +46,7 @@ layer overrides) share one pipeline. PSD input requires psd-tools and is run
 with the project venv python.
 
 For a finalized job that needs corrected expressions or replacement images for
-existing layers, use `still2rig-psd repair`. Repair reuses the verified local
+existing layers, use `live2d4psd repair`. Repair reuses the verified local
 result, backs up the current PSD and reports under `.still2rig-psd/jobs/<job>/repairs/`,
 builds and validates replacement artifacts in isolation, and updates the current
 PSD only after the repaired build passes structural QA.

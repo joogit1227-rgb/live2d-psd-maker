@@ -1,4 +1,4 @@
-# Still2Rig PSD デスクトップアプリ
+# Live2D4PSD デスクトップアプリ
 
 既存の CLI（Node.js）と Python（See-through / `inspect_layers.py`）を、
 Tauri デスクトップアプリから子プロセスとして呼び出す構成。
@@ -9,8 +9,8 @@ Tauri デスクトップアプリから子プロセスとして呼び出す構�
 リリースビルドは `npm run desktop:build`（`tauri build`）で生成する。
 インストーラーは `src-tauri/target/release/bundle/` に出力される:
 
-- `still2rig-psd-desktop_0.1.0_x64-setup.exe`（NSIS）
-- `still2rig-psd-desktop_0.1.0_x64_en-US.msi`（MSI）
+- `live2d4psd-desktop_0.1.0_x64-setup.exe`（NSIS）
+- `live2d4psd-desktop_0.1.0_x64_en-US.msi`（MSI）
 
 インストーラーには、アプリ本体・**Node.js（同梱）**・変換処理の JS ソース
 （`bin` / `src` / `configs` / `scripts`）が含まれる。
@@ -68,7 +68,7 @@ Rust 側（`run_pipeline`）が1行ずつ読み、`pipeline-event` として UI 
 - モデル定義: `configs/models.json`（repoId・期待リビジョン。実機検証済みリビジョンをピン留め）
 - 状態確認 / DL: `scripts/model_status.py`（see-venv の python。huggingface_hub の
   `scan_cache_dir` / `snapshot_download` を使用）
-- CLI: `node ../bin/still2rig-psd.mjs models status` / `models download`
+- CLI: `node ../bin/live2d4psd.mjs models status` / `models download`
 
 ## Rust テスト
 
@@ -103,8 +103,8 @@ npm run test:e2e
 ## 構成メモ
 
 - `src-tauri/src/lib.rs` — `run_cli` / `run_pipeline` / `cancel_pipeline` / `run_sample_pipeline` コマンド。
-  Node のパスは環境変数 `STILL2RIG_PSD_NODE`、プロジェクトルートは `STILL2RIG_PSD_ROOT` で上書き可能。
+  Node のパスは環境変数 `LIVE2D4PSD_NODE`、プロジェクトルートは `LIVE2D4PSD_ROOT` で上書き可能。
 - `scripts/run-sample-pipeline.mjs` — サンプルPSD生成を JSONL 付きで実行する Node スクリプト。
-- 将来: `node.exe` を sidecar（`externalBin`）として同梱し、`STILL2RIG_PSD_ROOT` を配布先へ差し替える。
+- 将来: `node.exe` を sidecar（`externalBin`）として同梱し、`LIVE2D4PSD_ROOT` を配布先へ差し替える。
 
 

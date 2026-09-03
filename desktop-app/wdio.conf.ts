@@ -4,7 +4,7 @@
 // （既定: debug ビルド。リリース版の検証は APP_BINARY で release を指定）。
 const appBinaryPath =
   process.env.APP_BINARY ||
-  "./src-tauri/target/debug/still2rig-psd-desktop.exe";
+  "./src-tauri/target/debug/live2d4psd-desktop.exe";
 
 export const config = {
   runner: "local",

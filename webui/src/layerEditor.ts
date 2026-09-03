@@ -572,7 +572,7 @@ export function initLayerEditor(): void {
           const p3 = document.createElement('p');
           p3.append('repair で差し替える: ');
           const code = document.createElement('code');
-          code.textContent = `npm run still2rig-psd -- repair ${currentJob} --expressions <口パーツを置いたフォルダー>`;
+          code.textContent = `npm run live2d4psd -- repair ${currentJob} --expressions <口パーツを置いたフォルダー>`;
           p3.append(code);
           div.append(p3);
           const p4 = document.createElement('p');

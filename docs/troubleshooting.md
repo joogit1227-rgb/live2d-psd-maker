@@ -37,7 +37,7 @@ See `docs/quality-gates.md`.
 
 The most common cause is an empty `mouth.png` (See-through could not separate
 the mouth). Supply an aligned full-canvas mouth part and run
-`still2rig-psd repair <job> --expressions <dir-with-mouth.png>`. The tool never
+`live2d4psd repair <job> --expressions <dir-with-mouth.png>`. The tool never
 auto-fills a mouth. The previous PSD and reports remain under the ignored repair
 history for recovery.
 

@@ -1,5 +1,5 @@
 {
-  "name": "still2rig-psd",
+  "name": "live2d4psd",
   "version": "0.1.0",
   "description": "Codex-guided local pipeline for turning a static anime image into a QA-gated rig-ready PSD using the See-through decomposition.",
   "private": true,
@@ -8,13 +8,13 @@
     "webui"
   ],
   "scripts": {
-    "still2rig-psd": "node bin/still2rig-psd.mjs",
-    "doctor": "node bin/still2rig-psd.mjs doctor",
+    "live2d4psd": "node bin/live2d4psd.mjs",
+    "doctor": "node bin/live2d4psd.mjs doctor",
     "test": "node --test",
-    "check": "npm test && node bin/still2rig-psd.mjs self-test",
-    "preview": "npm run dev --workspace @still2rig-psd/webui",
-    "preview:build": "npm run build --workspace @still2rig-psd/webui",
-    "preview:qa": "npm run qa --workspace @still2rig-psd/webui"
+    "check": "npm test && node bin/live2d4psd.mjs self-test",
+    "preview": "npm run dev --workspace @live2d4psd/webui",
+    "preview:build": "npm run build --workspace @live2d4psd/webui",
+    "preview:qa": "npm run qa --workspace @live2d4psd/webui"
   },
   "engines": {
     "node": ">=20.19.0"

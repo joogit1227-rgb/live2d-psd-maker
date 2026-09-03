@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "still2rig-psd:schemas/rig-manifest.schema.json",
-  "title": "Still2Rig PSD rig-manifest",
+  "$id": "live2d4psd:schemas/rig-manifest.schema.json",
+  "title": "Live2D4PSD rig-manifest",
   "description": "Pose-split result manifest. Lists every limb candidate with quality, character/image side and the parent relation used by a Rig Assistant to rebuild the Live2D layer hierarchy.",
   "type": "object",
   "required": ["schemaVersion", "characterFacing", "leftAsCharacterLeft", "candidates"],

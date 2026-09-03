@@ -182,7 +182,7 @@ export function runLocalInference({ jobId, root, manifest, defaults = loadDefaul
   // 入力・実行パラメータ・成果物ハッシュを漏れなく記録する。
   const runManifest = {
     schemaVersion: 1,
-    producer: 'Still2Rig PSD local worker 0.1.0',
+    producer: 'Live2D4PSD local worker 0.1.0',
     jobId,
     input: {
       file: path.basename(inputPath),

@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "still2rig-psd:schemas/pose-landmarks.schema.json",
-  "title": "Still2Rig PSD pose landmarks",
+  "$id": "live2d4psd:schemas/pose-landmarks.schema.json",
+  "title": "Live2D4PSD pose landmarks",
   "description": "DWPose joints in 1280x1280 image coordinates. Joint names are COCO (character-side for a front-facing character). Hand-edited joints have confidence=1.0.",
   "type": "object",
   "required": ["schemaVersion", "joints"],

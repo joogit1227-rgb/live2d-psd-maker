@@ -1,6 +1,6 @@
 # Architecture and provenance
 
-Still2Rig PSD separates trust and compute into three boundaries.
+Live2D4PSD separates trust and compute into three boundaries.
 
 1. **Local job data**: stores the original image copy, job manifest, raw
    See-through result, PSD, and QA under the ignored `.still2rig-psd/`

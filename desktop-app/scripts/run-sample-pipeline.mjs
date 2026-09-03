@@ -27,7 +27,7 @@ function runNode(script, args) {
 }
 
 function runCli(args, passthrough = false) {
-  const script = path.join(ROOT, 'bin', 'still2rig-psd.mjs');
+  const script = path.join(ROOT, 'bin', 'live2d4psd.mjs');
   const result = spawnSync(process.execPath, [script, ...args], {
     cwd: ROOT,
     encoding: 'utf8',

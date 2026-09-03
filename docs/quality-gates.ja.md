@@ -45,7 +45,7 @@ body・腕・脚が`Face`より後ろ、顔パーツが`Face`より手前、`Fac
 口だけを描いた透過PNGを同じキャンバス寸法で用意し、次のコマンドを実行します。
 
 ```bash
-npm run still2rig-psd -- repair <job> --expressions <mouth.pngを置いたフォルダー>
+npm run live2d4psd -- repair <job> --expressions <mouth.pngを置いたフォルダー>
 ```
 
 用意する口画像はPSDと同じキャンバス寸法で、肌色の矩形や顔の切り抜きパッチでは

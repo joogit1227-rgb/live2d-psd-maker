@@ -58,7 +58,7 @@ await fs.writeFile(path.join(fixtureJobRoot, 'processed', 'layers.json'), `${JSO
 // 2) Vite dev server を起動する。
 const server = spawn(process.execPath, [viteBin, '--host', '127.0.0.1', '--port', String(port), '--strictPort'], {
   cwd: webuiRoot,
-  env: { ...process.env, STILL2RIG_PSD_JOBS_ROOT: jobsRoot },
+  env: { ...process.env, LIVE2D4PSD_JOBS_ROOT: jobsRoot },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 await new Promise((resolve, reject) => {

@@ -1,7 +1,7 @@
-# Still2Rig PSD built-in preview
+# Live2D4PSD built-in preview
 
 This local WebUI is the standard preview surface for PSD files produced by
-Still2Rig PSD. It is a first-class project feature rather than a bundled
+Live2D4PSD. It is a first-class project feature rather than a bundled
 character demo.
 
 On startup, the local server lists finalized files under the ignored
@@ -63,7 +63,7 @@ The layer editor reads the job's Live2D contract
 PNG. There is no bundled 2.5D motion renderer; a Live2D-named PSD is inspected
 with the layer editor and pose split panel.
 
-This preview does not replace Still2Rig PSD structural QA.
+This preview does not replace Live2D4PSD structural QA.
 
 ## Privacy and licensing
 
@@ -75,7 +75,7 @@ layers at runtime and stores fixtures under the ignored
 
 ## 日本語
 
-このWebUIは、Still2Rig PSDで生成したLive2D命名PSDをすぐに確認するための正式な
+このWebUIは、Live2D4PSDで生成したLive2D命名PSDをすぐに確認するための正式な
 ローカルプレビュー機能です。キャラクターを同梱するデモではありません。
 
 リポジトリ直下で次を実行します。

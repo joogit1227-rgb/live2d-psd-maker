@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "identifier": "local.still2rig.psd",
+  "identifier": "local.live2d4psd.psd",
   "app": {
     "security": {
       "capabilities": [

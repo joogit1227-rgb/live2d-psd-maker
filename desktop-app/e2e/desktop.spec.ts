@@ -1,5 +1,5 @@
 // デスクトップアプリの E2E テスト（WebdriverIO + tauri-driver）。
-// 対象: target/debug/still2rig-psd-desktop.exe（wdio.conf.ts で指定）
+// 対象: target/debug/live2d4psd-desktop.exe（wdio.conf.ts で指定）
 // シナリオ: 起動時の自己診断 / サンプルPSD生成（ステージ表示付き）
 import { $, browser, expect } from "@wdio/globals";
 
@@ -17,7 +17,7 @@ declare global {
   }
 }
 
-describe("Still2Rig PSD デスクトップアプリ（E2E）", () => {
+describe("Live2D4PSD デスクトップアプリ（E2E）", () => {
   it("起動時に自己診断が自動実行され、成功を表示する", async () => {
     const status = await $("#status");
     await status.waitForExist({ timeout: 20000 });

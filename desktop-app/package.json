@@ -1,9 +1,9 @@
 {
-  "name": "@still2rig-psd/desktop",
+  "name": "@live2d4psd/desktop",
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Still2Rig PSD デスクトップアプリ（最小疎通）: Tauri から既存の Node.js CLI と Python 処理を呼び出す",
+  "description": "Live2D4PSD デスクトップアプリ（最小疎通）: Tauri から既存の Node.js CLI と Python 処理を呼び出す",
   "scripts": {
     "tauri": "tauri",
     "desktop:dev": "tauri dev",

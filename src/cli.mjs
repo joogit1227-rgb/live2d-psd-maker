@@ -18,19 +18,19 @@ import {
 } from './utils.mjs';
 
 function usage() {
-  return `Still2Rig PSD 0.1.0
+  return `Live2D4PSD 0.1.0
 
 Usage:
-  still2rig-psd doctor [--json]
-  still2rig-psd prepare IMAGE [--name JOB]
-  still2rig-psd run JOB [--backend local] [--group-offload]
-  still2rig-psd finalize JOB [--from-psd FILE | --from-layers DIR] [--expressions DIR] [--layer-overrides DIR] [--jsonl]
-  still2rig-psd repair JOB [--from-psd FILE | --from-layers DIR] [--expressions DIR] [--layer-overrides DIR] [--jsonl]
-  still2rig-psd split-lr JOB --layer NAME.png [--adopt|--reject]
-  still2rig-psd status [JOB] [--json]
-  still2rig-psd models status
-  still2rig-psd models download [--jsonl]
-  still2rig-psd self-test
+  live2d4psd doctor [--json]
+  live2d4psd prepare IMAGE [--name JOB]
+  live2d4psd run JOB [--backend local] [--group-offload]
+  live2d4psd finalize JOB [--from-psd FILE | --from-layers DIR] [--expressions DIR] [--layer-overrides DIR] [--jsonl]
+  live2d4psd repair JOB [--from-psd FILE | --from-layers DIR] [--expressions DIR] [--layer-overrides DIR] [--jsonl]
+  live2d4psd split-lr JOB --layer NAME.png [--adopt|--reject]
+  live2d4psd status [JOB] [--json]
+  live2d4psd models status
+  live2d4psd models download [--jsonl]
+  live2d4psd self-test
 
 Generated jobs stay under the ignored .still2rig-psd/jobs directory.`;
 }
@@ -363,7 +363,7 @@ function repair(jobId, options) {
 
 function splitLr(jobId, options) {
   const { root } = loadJob(jobId);
-  if (!options['layer']) throw new Error('Usage: still2rig-psd split-lr JOB --layer NAME.png [--adopt|--reject]');
+  if (!options['layer']) throw new Error('Usage: live2d4psd split-lr JOB --layer NAME.png [--adopt|--reject]');
   const layerName = options['layer'];
   const layerDir = path.join(root, 'processed', 'layers');
   const source = path.join(layerDir, layerName);
@@ -469,7 +469,7 @@ export async function main(argv = process.argv.slice(2)) {
   } else if (command === 'prepare') {
     print(prepareJob(positional[0], options.name), true);
   } else if (command === 'run') {
-    if (!positional[0]) throw new Error('Usage: still2rig-psd run JOB [--backend local]');
+    if (!positional[0]) throw new Error('Usage: live2d4psd run JOB [--backend local]');
     const result = runInference(positional[0], options);
     if (!options['jsonl']) print(result, options.json);
   } else if (command === 'finalize') {
@@ -491,7 +491,7 @@ export async function main(argv = process.argv.slice(2)) {
       if (options['jsonl']) process.stdout.write(stdout);
       else print(JSON.parse(stdout), true);
     } else {
-      throw new Error('Usage: still2rig-psd models status|download');
+      throw new Error('Usage: live2d4psd models status|download');
     }
   } else if (command === 'self-test') {
     const result = selfTest();

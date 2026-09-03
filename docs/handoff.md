@@ -49,7 +49,7 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 
 - `npm run preview` で `127.0.0.1` にローカル起動（Vite dev server）
 - レイヤー編集パネル（`webui/src/layerEditor.ts`）+ 書き込み API（`webui/vite.config.mjs`）
-- Playwright QA: `npm run qa --workspace @still2rig-psd/webui`（全35チェック合格）
+- Playwright QA: `npm run qa --workspace @live2d4psd/webui`（全35チェック合格）
 
 ## テスト状況
 
@@ -99,7 +99,7 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 
 ## 実装時に守るべき制約
 
-- `npm run still2rig-psd -- ...` を使い、マニフェスト由来の工程をスクラッチスクリプトで置き換えない（`AGENTS.md`）
+- `npm run live2d4psd -- ...` を使い、マニフェスト由来の工程をスクラッチスクリプトで置き換えない（`AGENTS.md`）
 - ソース画像・PSD・ログ等は Git 管理外の `.still2rig-psd/` に置く
 - API キー・個人画像・ローカル絶対パス・モデル重みをトラッキングファイルに載せない
 - `git init` / commit / push / publish / release はユーザー明示指示時のみ
@@ -231,7 +231,7 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 - See-through が mouth.png を「透明な空レイヤー」として生成するケースを検出
   - `src/qa.mjs` の `requiredLayerIssues()` が、必須レイヤー不足を **missing（ソースなし）/ empty（ソースはあるが可視ピクセル 0）** に区別し、`qa-report.json` の `requiredIssues` に記録
 - WebUI: `listLayers` が empty な必須レイヤーを一覧から除外し、`requiredIssues` を返す
-  - 「不足: Mouth（空レイヤー）」表示 + 警告「口レイヤーが生成されませんでした」「元画像または別画像で口パーツを用意してください」+ repair コマンド案内（`npm run still2rig-psd -- repair JOB --expressions <dir>`）
+  - 「不足: Mouth（空レイヤー）」表示 + 警告「口レイヤーが生成されませんでした」「元画像または別画像で口パーツを用意してください」+ repair コマンド案内（`npm run live2d4psd -- repair JOB --expressions <dir>`）
 - 自動生成・補完はしない。正常ジョブでは挙動不変（requiredIssues 空）
 
 ### 脚の扱い改善（feat: refine leg status display in pose panel）

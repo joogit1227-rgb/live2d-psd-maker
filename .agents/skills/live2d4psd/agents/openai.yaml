@@ -1,0 +1,4 @@
+interface:
+  display_name: "Live2D4PSD"
+  short_description: "Turn anime stills into QA-gated layered PSDs"
+  default_prompt: "Use $live2d4psd to convert this static anime image into a verified layered PSD with a local See-through run."

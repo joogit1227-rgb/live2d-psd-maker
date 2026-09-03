@@ -1,4 +1,4 @@
-# Still2Rig PSD agent guide
+# Live2D4PSD agent guide
 
 ## Read first
 
@@ -14,7 +14,7 @@ Treat this folder as a future public repository.
 
 ## Operating rules
 
-- Use `npm run still2rig-psd -- ...` for job creation, local See-through runs,
+- Use `npm run live2d4psd -- ...` for job creation, local See-through runs,
   PSD assembly, and QA. Do not replace manifest-backed steps with scratch
   scripts.
 - Keep source images, See-through results, PSDs, contact sheets, logs, and
@@ -26,7 +26,7 @@ Treat this folder as a future public repository.
 
 ## Local See-through execution
 
-- Use the repository skill at `.agents/skills/still2rig-psd/SKILL.md`.
+- Use the repository skill at `.agents/skills/live2d4psd/SKILL.md`.
 - Inference runs entirely on this machine through the pinned See-through
   checkout under `.still2rig-psd/see-through` with the venv at
   `.still2rig-psd/see-venv`. Verify the pinned revision before each run.

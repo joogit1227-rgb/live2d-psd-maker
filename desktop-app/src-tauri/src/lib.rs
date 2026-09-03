@@ -1,4 +1,4 @@
-// Still2Rig PSD デスクトップアプリ（最小疎通）。
+// Live2D4PSD デスクトップアプリ（最小疎通）。
 // Tauri から既存の Node.js CLI（src/cli.mjs）を子プロセスとして起動し、
 // さらに既存の Python 処理（See-through / inspect_layers.py）まで到達できることを
 // 実証するのが目的（docs/desktop-app-roadmap.md STEP 2-1C）。
@@ -37,11 +37,11 @@ impl Default for PipelineState {
 }
 
 /// リポジトリルート（bin/・configs/・src/ の置き場所）を解決する。
-/// 優先順: STILL2RIG_PSD_ROOT（検証・デバッグ用の明示指定）
+/// 優先順: LIVE2D4PSD_ROOT（検証・デバッグ用の明示指定）
 ///         → リリースビルド: 同梱したリソースディレクトリ
 ///         → 開発・テスト: src-tauri の2つ上（= リポジトリルート）
 fn project_root() -> Result<PathBuf, String> {
-    if let Ok(root) = std::env::var("STILL2RIG_PSD_ROOT") {
+    if let Ok(root) = std::env::var("LIVE2D4PSD_ROOT") {
         if !root.is_empty() {
             return Ok(PathBuf::from(root));
         }
@@ -66,10 +66,10 @@ fn project_root() -> Result<PathBuf, String> {
 }
 
 /// Node 実行ファイルを解決する。
-/// 優先順: STILL2RIG_PSD_NODE 環境変数 → 同梱した node.exe（sidecar、リリース時）→ PATH の node。
+/// 優先順: LIVE2D4PSD_NODE 環境変数 → 同梱した node.exe（sidecar、リリース時）→ PATH の node。
 /// sidecar はビルド時に resource_dir 直下へ node.exe として展開される。
 fn node_command() -> String {
-    if let Ok(node) = std::env::var("STILL2RIG_PSD_NODE") {
+    if let Ok(node) = std::env::var("LIVE2D4PSD_NODE") {
         if !node.is_empty() {
             return node;
         }
@@ -100,12 +100,12 @@ fn run_node(args: &[String]) -> Result<CliOutput, String> {
     })
 }
 
-/// 既存 CLI（bin/still2rig-psd.mjs）を Node で実行する。
+/// 既存 CLI（bin/live2d4psd.mjs）を Node で実行する。
 /// 例: run_cli(["self-test"]) / run_cli(["finalize", "job", "--from-layers", "dir"])
 #[tauri::command]
 fn run_cli(args: Vec<String>) -> Result<CliOutput, String> {
     let root = project_root()?;
-    let script = root.join("bin").join("still2rig-psd.mjs");
+    let script = root.join("bin").join("live2d4psd.mjs");
     if !script.is_file() {
         return Err(format!("CLI スクリプトが見つかりません: {}", script.display()));
     }
@@ -325,7 +325,7 @@ async fn spawn_pipeline(
     spawn_pipeline_with_sink(state, script, args, sink).await
 }
 
-/// 既存 CLI（bin/still2rig-psd.mjs）を JSONL モードで実行する。
+/// 既存 CLI（bin/live2d4psd.mjs）を JSONL モードで実行する。
 /// 例: run_pipeline(["finalize", "job", "--from-layers", "dir", "--jsonl"])
 #[tauri::command]
 async fn run_pipeline(
@@ -334,7 +334,7 @@ async fn run_pipeline(
     args: Vec<String>,
 ) -> Result<serde_json::Value, String> {
     let root = project_root()?;
-    let script = root.join("bin").join("still2rig-psd.mjs");
+    let script = root.join("bin").join("live2d4psd.mjs");
     if !script.is_file() {
         return Err(format!("CLI スクリプトが見つかりません: {}", script.display()));
     }
@@ -399,7 +399,7 @@ async fn download_models(
     state: State<'_, PipelineState>,
 ) -> Result<serde_json::Value, String> {
     let root = project_root()?;
-    let script = root.join("bin").join("still2rig-psd.mjs");
+    let script = root.join("bin").join("live2d4psd.mjs");
     if !script.is_file() {
         return Err(format!("CLI スクリプトが見つかりません: {}", script.display()));
     }

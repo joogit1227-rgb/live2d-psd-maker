@@ -13,7 +13,7 @@ import { localEnvironment } from '../src/local.mjs';
 // 生成済み PSD の一覧・取得と、レイヤー編集の書き込み API を提供する Vite プラグイン。
 // サーバーは localhost 限定の開発/プレビュー専用（外部公開を想定しない）。
 const repositoryRoot = path.resolve(import.meta.dirname, '..');
-const configuredJobsRoot = process.env.STILL2RIG_PSD_JOBS_ROOT;
+const configuredJobsRoot = process.env.LIVE2D4PSD_JOBS_ROOT;
 const jobsRoot = configuredJobsRoot
   ? path.resolve(repositoryRoot, configuredJobsRoot)
   : path.join(repositoryRoot, '.still2rig-psd', 'jobs');
@@ -459,7 +459,7 @@ function layersEditorMiddleware(request, response, next) {
 
 function generatedPsdPlugin() {
   return {
-    name: 'still2rig-generated-psds',
+    name: 'live2d4psd-generated-psds',
     configureServer(server) {
       server.middlewares.use(layersEditorMiddleware);
       server.middlewares.use(generatedPsdMiddleware);

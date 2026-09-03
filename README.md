@@ -1,16 +1,16 @@
-# Still2Rig PSD
+# Live2D4PSD
 
 Turn one static anime character image into a structured, QA-checked PSD with
 Codex, a local See-through GPU run, and a built-in motion preview.
 
 [日本語版](README.ja.md)
 
-![Still2Rig PSD WebUI showing a layered character and motion controls](docs/assets/still2rig-psd-webui-preview.webp)
+![Live2D4PSD WebUI showing a layered character and motion controls](docs/assets/live2d4psd-webui-preview.webp)
 
 Load a generated PSD in the built-in WebUI to check eye and mouth states,
 automatic blinking, hair and full-body motion, positioning, and zoom.
 
-Still2Rig PSD is designed to be used from Codex. Attach an image, ask Codex to
+Live2D4PSD is designed to be used from Codex. Attach an image, ask Codex to
 convert it, and Codex prepares the job, runs the pinned See-through revision
 locally on your GPU, verifies the returned layers and hashes, assembles the PSD,
 and reports the result. You remain in control of the local See-through
@@ -18,7 +18,7 @@ environment and of providing real expression artwork when the source image does
 not contain it.
 
 > **Status: v0.1 alpha.** A single neutral image cannot reliably provide real
-> closed-eye and alternate-mouth artwork. Still2Rig PSD reports missing
+> closed-eye and alternate-mouth artwork. Live2D4PSD reports missing
 > expression art instead of presenting a placeholder as production-ready.
 
 ## What it uses
@@ -62,7 +62,7 @@ Attach a PNG, JPEG, or WebP anime character image, or provide its local path,
 then use a request such as:
 
 ```text
-Use $still2rig-psd to convert this static anime character image into a verified
+Use $live2d4psd to convert this static anime character image into a verified
 layered PSD with the local See-through run, then run QA and tell me how to open
 the preview.
 ```
@@ -142,7 +142,7 @@ controls and is not treated as real expression art.
 
 See [Understanding the generated PSD](docs/quality-gates.md) for the exact layer
 contract, required expression files, and what each reported level proves.
-Still2Rig PSD does not claim one-click Live2D production readiness.
+Live2D4PSD does not claim one-click Live2D production readiness.
 
 ## Direct CLI
 
@@ -150,19 +150,19 @@ The repository skill normally runs these commands for you. They are also
 available for debugging or manual operation:
 
 ```bash
-npm run still2rig-psd -- prepare ./character.png --name demo
-npm run still2rig-psd -- run demo --backend local
-npm run still2rig-psd -- status demo
-npm run still2rig-psd -- finalize demo --expressions /path/to/expression-layers
-npm run still2rig-psd -- repair demo --expressions /path/to/repaired-expression-layers
+npm run live2d4psd -- prepare ./character.png --name demo
+npm run live2d4psd -- run demo --backend local
+npm run live2d4psd -- status demo
+npm run live2d4psd -- finalize demo --expressions /path/to/expression-layers
+npm run live2d4psd -- repair demo --expressions /path/to/repaired-expression-layers
 ```
 
 Instead of running See-through, `finalize` and `repair` can consume an existing
 PSD or a directory of full-canvas PNG layers as the layer source:
 
 ```bash
-npm run still2rig-psd -- finalize demo --from-psd /path/to/existing.psd
-npm run still2rig-psd -- finalize demo --from-layers /path/to/layer-pngs
+npm run live2d4psd -- finalize demo --from-psd /path/to/existing.psd
+npm run live2d4psd -- finalize demo --from-layers /path/to/layer-pngs
 ```
 
 These share the same normalized layer set (`processed/layers/` + `layers.json`)
@@ -181,9 +181,9 @@ Single layers can be offered as left/right split candidates without destroying
 the original:
 
 ```bash
-npm run still2rig-psd -- split-lr demo --layer handwear.png        # candidate
-npm run still2rig-psd -- split-lr demo --layer handwear.png --adopt # adopt
-npm run still2rig-psd -- split-lr demo --layer handwear.png --reject # cancel
+npm run live2d4psd -- split-lr demo --layer handwear.png        # candidate
+npm run live2d4psd -- split-lr demo --layer handwear.png --adopt # adopt
+npm run live2d4psd -- split-lr demo --layer handwear.png --reject # cancel
 ```
 
 The original layer is kept. Candidates live under `processed/layer-splits/`;
@@ -211,7 +211,7 @@ See [Security, privacy, and consent](docs/security.md) for the full trust model.
 
 ## Licensing
 
-Still2Rig PSD is MIT licensed. See-through is a separate Apache-2.0 project run
+Live2D4PSD is MIT licensed. See-through is a separate Apache-2.0 project run
 locally at a pinned revision. Model weights downloaded by upstream tools may have
 additional terms.
 

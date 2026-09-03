@@ -1,8 +1,8 @@
 {
-  "name": "@still2rig-psd/webui",
+  "name": "@live2d4psd/webui",
   "version": "0.1.0",
   "private": true,
-  "description": "Built-in local browser preview for generated Still2Rig PSD files.",
+  "description": "Built-in local browser preview for generated Live2D4PSD files.",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
