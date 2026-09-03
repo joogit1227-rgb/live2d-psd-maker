@@ -113,7 +113,7 @@ function runtimeInfo(python) {
     '"cudaAvailable": bool(torch.cuda.is_available()),',
     '}))',
   ].join('\n');
-  const result = spawnSync(python, ['-c', code], { encoding: 'utf8' });
+  const result = spawnSync(python, ['-c', code], { encoding: 'utf8', windowsHide: true });
   if (result.status !== 0) return { python: null, torch: null, cudaAvailable: null };
   try {
     return JSON.parse((result.stdout || '').trim().split('\n').at(-1));
@@ -159,10 +159,14 @@ export function runLocalInference({ jobId, root, manifest, defaults = loadDefaul
     inference: manifest.inference,
   });
   const started = Date.now() / 1000;
+  // GUI アプリ（コンソールなし）から起動された場合、python の子プロセスが
+  // 新しいコンソールウィンドウを作ろうとしてブロックされる問題を防ぐため、
+  // windowsHide を指定する（doctor と同じ対策）。
   const result = spawnSync(python, args, {
     cwd: repository,
     env: { ...process.env, PYTHONUTF8: '1' },
     stdio: 'inherit',
+    windowsHide: true,
   });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`See-through inference exited with status ${result.status}`);

@@ -226,6 +226,10 @@ async fn spawn_pipeline_with_sink(
         .stdout
         .take()
         .ok_or_else(|| "stdout を取得できませんでした".to_string())?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| "stderr を取得できませんでした".to_string())?;
 
     // 二重実行防止: 既に実行中なら、起動した子プロセスを止めてエラーを返す。
     {
@@ -237,10 +241,32 @@ async fn spawn_pipeline_with_sink(
         *running = Some(child);
     }
 
-    // JSONL のログ保存先（Git 管理外の .still2rig-psd/desktop-logs/）。
+    // ログ保存先（Git 管理外の .still2rig-psd/desktop-logs/）。
+    // - stdout 側（*.jsonl）: 機械向け JSONL イベントを保存
+    // - stderr 側（*.stderr.log）: tqdm 等の診断出力を保存（JSONL としては解釈しない）
     let log_dir = root.join(".still2rig-psd").join("desktop-logs");
     let _ = fs::create_dir_all(&log_dir);
     let log_file = log_dir.join(format!("pipeline-{}.jsonl", unique_suffix()));
+    let stderr_log_file = log_dir.join(format!("pipeline-{}.stderr.log", unique_suffix()));
+
+    // stderr は診断用ログへ保存するため、バックグラウンドタスクで読み続ける。
+    // 読まないとパイプバッファが埋まり、書き込み側（See-through の python 等）が
+    // ブロックして子プロセス全体が止まるため、stdout と並行して drain する。
+    let stderr_task = tokio::spawn(async move {
+        use tokio::io::AsyncWriteExt;
+        let mut file = tokio::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&stderr_log_file)
+            .await
+            .ok();
+        let mut reader = BufReader::new(stderr).lines();
+        while let Ok(Some(line)) = reader.next_line().await {
+            if let Some(file) = file.as_mut() {
+                let _ = file.write_all(format!("{line}\n").as_bytes()).await;
+            }
+        }
+    });
 
     // stdout（JSON Lines）を1行ずつ読み、sink へ渡す + ログへ追記する。
     // 最後の result イベント（jobId / psd）は戻り値にも含め、UI で表示できるようにする。
@@ -263,6 +289,9 @@ async fn spawn_pipeline_with_sink(
             let _ = file.write_all(format!("{line}\n").as_bytes()).await;
         }
     }
+
+    // stderr の drain タスクが終わるのを待つ（子プロセスが stderr を閉じれば完了する）。
+    let _ = stderr_task.await;
 
     // 完了を待つ。キャンセルされた場合は cancel_pipeline が running を空にしている。
     // ロックは child を取り出すブロック内で解放し、await をまたがないようにする。

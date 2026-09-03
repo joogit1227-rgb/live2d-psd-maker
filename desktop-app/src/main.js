@@ -38,6 +38,10 @@ const convertButton = document.querySelector("#btn-convert");
 const cancelConvertButton = document.querySelector("#btn-cancel-convert");
 const convertStatusNode = document.querySelector("#convert-status");
 const convertImageNode = document.querySelector("#convert-image");
+const convertProgressBlock = document.querySelector("#convert-progress-block");
+const convertProgressBar = document.querySelector("#convert-progress-bar");
+const convertProgressText = document.querySelector("#convert-progress-text");
+const convertGroupOffload = document.querySelector("#convert-group-offload");
 
 function setStatus(text) {
   statusNode.textContent = text;
@@ -181,6 +185,44 @@ async function downloadModels() {
 
 let selectedImagePath = null;
 let converting = false;
+// 変換中の経過時間・概算%表示用
+let convertStartTime = 0;
+let convertTimer = null;
+let convertStage = null;
+
+// 変換の経過時間とおおよその残り%を表示する。
+// % は「目安 30 分（1800 秒）」に対する経過の概算。
+// 推論（model_loading / inference）までは下限を置かず経過時間で自然に進め、
+// 推論が終わってからの後工程（PSD 作成等）だけ下限を上げる（過小表示の防止）。
+const STAGE_MIN_PERCENT = {
+  prepare: 0,
+  model_loading: 0,
+  inference: 0,
+  psd_assembly: 70,
+  finalize: 80,
+  layer_normalize: 85,
+  psd_build: 88,
+  qa: 95,
+};
+
+function formatElapsed(totalSeconds) {
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = Math.floor(totalSeconds % 60);
+  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+}
+
+function updateConvertProgress() {
+  if (!converting || !convertProgressBar) return;
+  const elapsedSeconds = (Date.now() - convertStartTime) / 1000;
+  const estimate = Math.min(99, Math.round((elapsedSeconds / 1800) * 100));
+  const stageMin = STAGE_MIN_PERCENT[convertStage] || 0;
+  const percent = Math.max(stageMin, estimate);
+  const label = STAGE_LABELS[convertStage] || "変換中";
+  convertProgressBlock.hidden = false;
+  convertProgressBar.value = percent;
+  convertProgressText.textContent =
+    `おおよそ ${percent}%（${label}）・経過 ${formatElapsed(elapsedSeconds)}`;
+}
 
 function setConvertStatus(text) {
   convertStatusNode.textContent = text;
@@ -191,6 +233,7 @@ function setConverting(value) {
   converting = value;
   setBusy(value);
   cancelConvertButton.disabled = !value;
+  if (convertGroupOffload) convertGroupOffload.disabled = value;
   if (!value) {
     openImageButton.disabled = false;
     convertButton.disabled = !selectedImagePath;
@@ -247,6 +290,10 @@ async function startConversion() {
   if (!selectedImagePath || converting) return;
   setConverting(true);
   const jobId = `convert-${Date.now()}`;
+  convertStartTime = Date.now();
+  convertStage = "prepare";
+  convertTimer = setInterval(updateConvertProgress, 1000);
+  updateConvertProgress();
   try {
     // 1. 入力の準備（検証・ジョブ作成）
     setConvertStatus("入力画像を準備中…");
@@ -254,11 +301,16 @@ async function startConversion() {
       args: ["prepare", selectedImagePath, "--name", jobId],
     });
 
-    // 2. See-through 推論（約30分。進捗は pipeline-event でステージ表示）
-    setConvertStatus("レイヤー分離を実行中（目安 30分）…");
-    const runResult = await invoke("run_pipeline", {
-      args: ["run", jobId, "--backend", "local", "--jsonl"],
-    });
+    // 2. See-through 推論（進捗は pipeline-event でステージ表示）
+    const runArgs = ["run", jobId, "--backend", "local", "--jsonl"];
+    const useGroupOffload = Boolean(convertGroupOffload && convertGroupOffload.checked);
+    if (useGroupOffload) runArgs.push("--group-offload");
+    setConvertStatus(
+      useGroupOffload
+        ? "省メモリモードでレイヤー分離を実行中（時間は長め）…"
+        : "レイヤー分離を実行中（目安 30分）…",
+    );
+    const runResult = await invoke("run_pipeline", { args: runArgs });
     if (runResult && runResult.cancelled) {
       setConvertStatus("キャンセルしました");
       return;
@@ -283,6 +335,10 @@ async function startConversion() {
     }
 
     setConvertStatus("PSD の作成が完了しました");
+    convertStage = null;
+    convertProgressBlock.hidden = false;
+    convertProgressBar.value = 100;
+    convertProgressText.textContent = "変換が完了しました";
     resultNode.textContent = JSON.stringify(
       { jobId, result: finalizeResult.result || null },
       null,
@@ -292,6 +348,8 @@ async function startConversion() {
     setConvertStatus("変換に失敗しました");
     convertImageNode.textContent = String(error);
   } finally {
+    clearInterval(convertTimer);
+    convertTimer = null;
     setConverting(false);
   }
 }
@@ -301,6 +359,7 @@ async function cancelConversion() {
   try {
     await invoke("cancel_pipeline");
     setConvertStatus("キャンセルを送信しました");
+    convertProgressBlock.hidden = true;
   } catch (error) {
     setConvertStatus("キャンセルに失敗しました");
     convertImageNode.textContent = String(error);
@@ -323,7 +382,11 @@ window.addEventListener("DOMContentLoaded", () => {
     if (payload && payload.type === "stage") {
       const label = STAGE_LABELS[payload.stage] || "処理中…";
       setStatus(label);
-      if (converting) setConvertStatus(label);
+      if (converting) {
+        convertStage = payload.stage;
+        setConvertStatus(label);
+        updateConvertProgress();
+      }
     } else if (payload && payload.type === "model") {
       setStatus(`モデルを取得中: ${payload.name}`);
     }

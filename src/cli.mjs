@@ -23,7 +23,7 @@ function usage() {
 Usage:
   still2rig-psd doctor [--json]
   still2rig-psd prepare IMAGE [--name JOB]
-  still2rig-psd run JOB [--backend local]
+  still2rig-psd run JOB [--backend local] [--group-offload]
   still2rig-psd finalize JOB [--from-psd FILE | --from-layers DIR] [--contract anime25|live2d] [--expressions DIR] [--layer-overrides DIR] [--preview-placeholders] [--jsonl]
   still2rig-psd repair JOB [--from-psd FILE | --from-layers DIR] [--contract anime25|live2d] [--expressions DIR] [--layer-overrides DIR] [--preview-placeholders] [--jsonl]
   still2rig-psd split-lr JOB --layer NAME.png [--adopt|--reject]
@@ -85,10 +85,12 @@ function runPython(script, args, pythonOverride) {
   // scripts/*.py をプロジェクトルート基準で実行する。
   // PSD 読み込み（psd-tools）が必要な処理は project venv の python を渡す。
   const command = pythonOverride || PYTHON_COMMAND;
+  // GUI アプリ（コンソールなし）からの起動でもブロックされないよう windowsHide を指定する。
   const result = spawnSync(command, [path.join(PROJECT_ROOT, 'scripts', script), ...args], {
     cwd: PROJECT_ROOT,
     encoding: 'utf8',
     maxBuffer: 20 * 1024 * 1024,
+    windowsHide: true,
   });
   if (result.status !== 0) throw new Error((result.stderr || result.stdout || `${script} failed`).trim());
   return (result.stdout || '').trim();
@@ -106,11 +108,17 @@ function emitJsonl(options, event) {
 function runInference(jobId, options) {
   const { root, manifest } = loadJob(jobId);
   resolveInferenceBackend(options.backend ?? manifest.inferenceBackend);
+  // --group-offload 指定時は、この実行だけ groupOffload を有効化する
+  // （configs/default.json は変更せず、実行時スナップショットを上書き）。
+  const inference = {
+    ...manifest.inference,
+    ...(options['group-offload'] ? { groupOffload: true } : {}),
+  };
   // See-through 推論の前後でステージを通知する。推論内部の詳細%は
   // Python 側の JSONL イベント追加（将来課題）まで出さない。
   emitJsonl(options, { type: 'stage', stage: 'model_loading' });
   emitJsonl(options, { type: 'stage', stage: 'inference' });
-  const result = runLocalInference({ jobId, root, manifest });
+  const result = runLocalInference({ jobId, root, manifest: { ...manifest, inference } });
   emitJsonl(options, { type: 'stage', stage: 'psd_assembly' });
   updateJob(jobId, (job) => ({
     ...job,

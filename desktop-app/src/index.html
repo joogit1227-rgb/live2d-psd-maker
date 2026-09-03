@@ -40,7 +40,15 @@
           <button id="btn-convert" type="button" disabled>変換を開始</button>
           <button id="btn-cancel-convert" type="button" disabled>キャンセル</button>
         </div>
+        <label class="convert-option">
+          <input type="checkbox" id="convert-group-offload" />
+          省メモリモード（変換は長くなりますが、GPU メモリ不足で止まる場合に試してください）
+        </label>
         <p id="convert-status" class="status">画像を選んでください</p>
+        <div class="convert-progress" id="convert-progress-block" hidden>
+          <progress id="convert-progress-bar" max="100" value="0"></progress>
+          <p id="convert-progress-text" class="hint"></p>
+        </div>
         <p id="convert-image" class="hint"></p>
       </section>
 
