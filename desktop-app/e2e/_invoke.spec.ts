@@ -7,9 +7,13 @@ import { $, browser, expect } from "@wdio/globals";
 describe("invoke check (embedded, single invoke)", () => {
   it("cancel_pipeline を1回 invoke した後も DOM 操作ができる", async () => {
     // 1) Tauri invoke を1回だけ実行（実行中のパイプラインがなければ何もしない）
-    const result = (await browser.execute(() =>
-      window.__TAURI__.core.invoke("cancel_pipeline"),
-    )) as unknown;
+    //    __TAURI__ は withGlobalTauri で注入される。無い場合は明確に失敗させる。
+    const result = (await browser.execute(() => {
+      if (!window.__TAURI__) {
+        throw new Error("window.__TAURI__ is not available");
+      }
+      return window.__TAURI__.core.invoke("cancel_pipeline");
+    })) as unknown;
     console.log("[invoke] cancel_pipeline -> " + JSON.stringify(result));
     expect(result).toEqual(null); // Rust の Ok(()) は null として返る
 
