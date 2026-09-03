@@ -12,7 +12,7 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 
 - ローカル See-through 実行（`run JOB --backend local`、RTX 5060 Ti 実機検証済み）
 - 4経路の入力ソース: See-through / 既存PSD（`--from-psd`）/ 透過PNGレイヤー群（`--from-layers`）/ 手動差し替え
-- Live2D 契約（既定）と Anime2.5 互換契約の2契約対応（`--contract live2d|anime25`）
+- Live2D レイヤー契約（既定・`configs/layer-contract.json`）
 - 左右分割候補生成（`split-lr --adopt|--reject`、元レイヤー保持）
 - ポーズ分割（DWPose + connected-components、`scripts/pose_split.py`）による腕/脚/足の細分化候補生成と PSD 統合
 - WebUI でのポーズ分割レビュー（品質状態表示・**ArmL/ArmR/LegL/LegR の「細分化/粗い」切替**・`pose-overrides.json` による永続化）
@@ -49,13 +49,11 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 
 - `npm run preview` で `127.0.0.1` にローカル起動（Vite dev server）
 - レイヤー編集パネル（`webui/src/layerEditor.ts`）+ 書き込み API（`webui/vite.config.mjs`）
-- Anime2.5 モーションビュー（`rigger.js` / `anime25Renderer.ts`）も残存
-  - **注意**: Anime2.5 モーションビューは Live2D 命名の PSD を表示できない。Live2D PSD はレイヤー編集で確認する
 - Playwright QA: `npm run qa --workspace @still2rig-psd/webui`（全35チェック合格）
 
 ## テスト状況
 
-- `npm test` 44/44 パス（pipeline / contract / pose-contract / pose-joint-edits / output-spec / mouth-repair / local）
+- `npm test` 40/40 パス（pipeline / contract / pose-contract / pose-joint-edits / output-spec / mouth-repair / local）
 - 追加回帰テスト（2026-09-03）:
   - `test/pose-joint-edits.test.mjs` … joint-edits の検証・差分・confidence=1.0 反映（`src/poseJoints.mjs` を共用）
   - `test/output-spec.test.mjs` + `test/schema-validator.mjs` … 3 つの JSON Schema（configs/schemas）適合検証
@@ -67,7 +65,7 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 
 ## 重要な設計判断
 
-- デフォルト契約は **Live2D**（`configs/layer-contract.json`）。Anime2.5（`layer-map.json`）は互換確認用
+- デフォルト契約は **Live2D**（`configs/layer-contract.json`）
 - ローカルSee-through 環境は `.still2rig-psd/` 配下（Git 管理外）
 - 左右分割は確定処理ではなく「分割候補生成」（元レイヤー保持・採用/取消）
 - 入力ハッシュ検証・run-manifest ハッシュ検証・PSD ラウンドトリップ検証を実施
@@ -79,7 +77,6 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 - Tauri デスクトップアプリ化（`docs/desktop-app-roadmap.md` の STEP 2-1 以降）
 - モデル管理 UI / 初回セットアップ画面
 - WebUI の Live2D 対応レンダラ（layer-contract 認識の合成ビュー）
-- Anime2.5 契約（`layer-map.json`）と `rigger.js` モーション系の完全削除（将来タスク）
 - 推論の正確な%プログレス（現状はステージ表示の方針）
 
 ## 次に実施する STEP
@@ -367,4 +364,22 @@ See-through が mouth.png を空で生成する問題の、実用的な対処。
 
 NEXT ACTION: 4 Phase（脚の coarse/subdivided 切替・関節編集/candidate 再生成・Rig Assistant 出力仕様・mouth 空の修復導線）は全て完了。
 残タスクは 任意: 口 empty の完全自動化（See-through 品質改善 or 口パーツ自動生成の研究）、Tauri デスクトップアプリ化、
-Anime2.5 契約の完全削除。新規画像による GPU 回帰テストは当面行わない。
+Anime2.5 契約と 2.5D モーションビューは完全削除済み。残タスクは 任意: 口 empty の完全自動化（See-through 品質改善 or 口パーツ自動生成の研究）、Tauri デスクトップアプリ化。新規画像による GPU 回帰テストは当面行わない。
+## Anime2.5 契約・2.5D モーションビューの完全削除（2026-09-04）
+
+方針案A（口の画質検査も削除し、Live2D は口 empty 検出のみ維持）で実施。
+
+- **コア**: `configs/layer-map.json` / `loadLayerMap()` / `--contract anime25` /
+  `--preview-placeholders` / `requiredForProduction`・`override`・`placeholders` を削除。
+  `buildPsd` / `runQa` / `self-test` / WebUI の既定を Live2D に一本化
+- **QA**: `expressionRegistration` / `mouthArtworkQuality` / `productionExpressions` を削除し、
+  `productionReady = structuralPass`（必須レイヤーの missing / empty 検出を含む）に単純化
+- **WebUI**: Anime2.5 モーションビュー（rigger.js / anime25Rig / anime25Renderer /
+  psdMotionProfile）と 2.5D モーション UI を削除し、Live2D レイヤー編集 + ポーズ分割
+  パネルのビューに再構成。run-qa.mjs を Live2D 検証（一覧/必須/可視性/rebuild/ポーズなし/
+  モバイル）に書き換え
+- **口修復**: `--expressions` は mouth.png（Live2D Mouth）のみ対象に。口 empty は
+  productionReady=false のまま、repair での手動差し替え導線を維持（自動補完しない）
+- **テスト**: anime25 依存の口ネガティブ・プレースホルダ・from-psd 往復テストを削除/書き換え
+  （from-psd の live2d 往復は PSD レイヤー名→ソース名が復元できないため対象外）。
+  `npm test` 40/40 pass、`webui npm run qa` pass、`webui tsc` exit 0

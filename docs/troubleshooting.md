@@ -28,21 +28,18 @@ The pipeline stops if `run` completes without any `.psd` under
 `local-gpu-run-err.log` style logs under `.still2rig-psd/` for the actual Python
 exception before retrying.
 
-## The report says more expression work is needed
+## productionReady is false because a required layer is empty
 
-The JSON field is `productionReady`, but it means that the mouth and closed-eye
-files passed the available automated presence, registration, and numeric mouth
-checks. It does not prove that the drawings are natural, and it does not mean
-that a finished rig has passed motion review.
-See `docs/quality-gates.md` for the three user-facing result levels.
+The JSON field is `productionReady`; it means structural QA passed (required
+layers present with visible pixels, unique names, safe front/back order, and no
+empty required layers). It does not mean a finished rig has passed motion review.
+See `docs/quality-gates.md`.
 
-The most common reason for a false value is missing real `mouth_open.png` or
-`eye_close.png`. Supply aligned full-canvas expression layers and run
-`still2rig-psd repair <job> --expressions <dir>`. Do not relabel a placeholder as
-real expression art. The previous PSD and reports remain under the ignored
-repair history for recovery.
+The most common cause is an empty `mouth.png` (See-through could not separate
+the mouth). Supply an aligned full-canvas mouth part and run
+`still2rig-psd repair <job> --expressions <dir-with-mouth.png>`. The tool never
+auto-fills a mouth. The previous PSD and reports remain under the ignored repair
+history for recovery.
 
-If a mouth appears as a pale capsule or a floating face-colored patch, do not
-mask and fill the existing mouth component. Extract only the original registered
-mouth ink, remove its skin matte, and render the closed/open states separately.
-The QA report must pass the compact-mouth, closed-line, and bright-fill checks.
+If a mouth appears as a pale capsule or a floating face-colored patch, extract
+only the original mouth ink without its skin matte.

@@ -159,12 +159,11 @@ npm run still2rig-psd -- finalize demo --from-layers /path/to/layer-pngs
 PSD組み立て、構造QAを通ります。`--from-psd`は、プロジェクトのvenvを使って
 PSDの可視レイヤーをキャンバス全体のRGBA PNGとして読み出します。
 
-`finalize`/`repair`はレイヤー契約に沿ってPSDを組み立てます。既定の契約は
-Live2D（`configs/layer-contract.json`）で、`BackHair`/`EyeWhiteL`/`Mouth`のような
-レイヤー名になり、別途の表情レイヤーは不要です。`--contract anime25`を指定すると
-Anime2.5互換（`configs/layer-map.json`）になり、制作には表情レイヤー
-（`mouth_open`、`eye_close`）が必要です。Anime2.5契約は、Live2Dパイプラインが
-安定するまでの比較・互換確認用として残しています。
+`finalize`/`repair`はLive2Dレイヤー契約（`configs/layer-contract.json`）に沿って
+PSDを組み立てます。レイヤー名は`BackHair`/`EyeWhiteL`/`Mouth`のようになります。
+腕と脚は粗い`ArmL`/`ArmR`/`LegL`/`LegR`として持ち、`pose_split`が生成した
+細分化候補（`UpperArm_*`/`Forearm_*`/`Hand_*`、`Thigh_*`/`LowerLeg_*`/`Foot_*`）が
+acceptedのとき、その層を置き換えます。
 
 単一レイヤーは、元を壊さずに左右分割の「候補」として生成できます。
 
@@ -195,9 +194,8 @@ npm run still2rig-psd -- split-lr demo --layer handwear.png --reject # 取消
 ## ライセンス
 
 Still2Rig PSDはMITライセンスです。See-throughは別個のApache-2.0プロジェクトで、
-固定リビジョンをローカルで実行します。プレビューにはMITライセンスのAnime2.5DRig
-`rigger.js`をライセンス文とともに収録しています。外部ツールがダウンロードする
-モデルには、追加の利用条件が設定されている場合があります。
+固定リビジョンをローカルで実行します。外部ツールがダウンロードするモデルには、
+追加の利用条件が設定されている場合があります。
 
 第三者ライセンスについては[NOTICE.md](NOTICE.md)を参照してください。
 

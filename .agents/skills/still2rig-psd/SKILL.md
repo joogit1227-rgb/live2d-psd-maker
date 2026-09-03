@@ -38,25 +38,22 @@ Python exception, or a missing output PSD; do not improvise around these.
 npm run still2rig-psd -- finalize <job>
 ```
 
-If the user provides full-canvas, registered expression files named
-`mouth_open.png`, `mouth_close.png`, or `eye_close.png`, pass their directory as
-`--expressions <dir>`. Use `--preview-placeholders` only when the user wants a
-non-production preview. Never describe copied or missing expressions as real
+If the user supplies a full-canvas, registered mouth part named `mouth.png` —
+for example when See-through produced an empty `mouth.png` — pass its directory
+as `--expressions <dir>`. Never describe an auto-filled or copied mouth as real
 lip-sync or blink art.
 
-For mouth repair, prefer extracting the closed-mouth ink from the registered
-original artwork. Do not fill the component interior or carry a skin-colored
-rectangle into an expression layer. A derived opposite mouth state is preview
-art, not trustworthy production art. Render both mouth states at full-canvas
-scale and as a face crop, then require `expressionArtwork=true` and
-`mouthWithinTolerance=true` in the QA report before reporting the repair.
+For mouth repair, use the user-supplied registered mouth part. Do not fill the
+component interior or carry a skin-colored rectangle into the layer. A derived
+opposite mouth state is preview art, not trustworthy production art. Confirm
+`productionReady=true` (structural QA, including required-layer empty detection)
+in the QA report before reporting the repair.
 
 ## Completion report
 
 Report the job id, input SHA-256, pinned See-through revision, PSD path and
-SHA-256, contact sheet, structural QA result, expression readiness, and any
-remaining motion-renderer QA. A structurally valid PSD is not automatically a
-Live2D- or renderer-ready rig.
+SHA-256, contact sheet, structural QA result, and any remaining renderer QA. A
+structurally valid PSD is not automatically a Live2D- or renderer-ready rig.
 
 Tell the user that `npm run preview` starts the built-in local PSD preview. It
 lists finalized outputs and opens the newest PSD without exposing internal job

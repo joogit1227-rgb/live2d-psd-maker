@@ -39,15 +39,15 @@ may appear only in ignored runtime state or terminal output.
   set directly via `--from-layers` / `--from-psd`.
 - Existing PSD files and full-canvas PNG layer directories can be imported as
   layer sources without See-through.
-- Two layer contracts are supported. The default is `configs/layer-contract.json`
-  (Live2D naming); `configs/layer-map.json` (Anime2.5 compatibility, requires
-  expression layers) is kept for comparison via `--contract anime25`.
+- One layer contract is used: `configs/layer-contract.json` (Live2D naming).
   `buildPsd` / `runQa` / `self-test` are contract-driven.
 - `split-lr` offers left/right split candidates while keeping the original
   layer; `--adopt` / `--reject` confirm or cancel a candidate.
-- Expression generators can provide full-canvas `mouth_open.png`,
-  `mouth_close.png`, and `eye_close.png` without changing PSD assembly.
-- Renderer adapters can implement `configs/motion-qa-contract.json` and append
-  their evidence to a job report.
-- The built-in `webui/` can add renderer-specific capture adapters without
-  changing PSD assembly or exposing the rest of the job workspace.
+- Pose split (`scripts/pose_split.py`) generates limb candidates
+  (UpperArm/Forearm/Hand/Thigh/LowerLeg/Foot). Accepted candidates replace the
+  coarse `ArmL`/`ArmR`/`LegL`/`LegR` layers in PSD assembly
+  (`src/psd.mjs` `resolvePoseContract`). If See-through produced an empty
+  `mouth.png`, the WebUI points to `repair --expressions` to swap in a prepared
+  mouth part instead of auto-filling it.
+- The built-in `webui/` is a Live2D layer-editing and pose-review view; it does
+  not render 2.5D motion.

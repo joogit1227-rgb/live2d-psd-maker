@@ -170,13 +170,12 @@ as the See-through path, so a manually prepared layer directory flows through
 the same cleaning, PSD assembly, and QA. `--from-psd` reads each visible PSD
 layer into a full-canvas RGBA PNG using the project venv.
 
-`finalize` / `repair` assemble the PSD against a layer contract. The default
-contract is Live2D (`configs/layer-contract.json`), which names layers like
-`BackHair` / `EyeWhiteL` / `Mouth` and does not require separate expression
-layers. Pass `--contract anime25` for Anime2.5 compatibility
-(`configs/layer-map.json`), which requires expression layers (`mouth_open`,
-`eye_close`) for production. The Anime2.5 contract is kept for comparison and
-backward compatibility while the Live2D pipeline stabilizes.
+`finalize` / `repair` assemble the PSD against the Live2D layer contract
+(`configs/layer-contract.json`), which names layers like `BackHair` /
+`EyeWhiteL` / `Mouth`. Arms and legs are coarse `ArmL`/`ArmR`/`LegL`/`LegR`
+layers that `pose_split` replaces with subdivided candidates
+(`UpperArm_L`/`Forearm_L`/`Hand_L`, `Thigh_*`/`LowerLeg_*`/`Foot_*`) when their
+quality is accepted.
 
 Single layers can be offered as left/right split candidates without destroying
 the original:
@@ -213,9 +212,8 @@ See [Security, privacy, and consent](docs/security.md) for the full trust model.
 ## Licensing
 
 Still2Rig PSD is MIT licensed. See-through is a separate Apache-2.0 project run
-locally at a pinned revision. The preview redistributes the MIT-licensed
-Anime2.5DRig `rigger.js` runtime with its license text. Model weights downloaded
-by upstream tools may have additional terms.
+locally at a pinned revision. Model weights downloaded by upstream tools may have
+additional terms.
 
 See [NOTICE.md](NOTICE.md) for third-party notices.
 

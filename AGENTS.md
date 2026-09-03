@@ -40,11 +40,10 @@ Treat this folder as a future public repository.
 
 - See-through separates visible and inferred layers; it does not create a
   trustworthy blink or opposite mouth state from a neutral image.
-- Missing or placeholder expression layers must keep `productionReady=false`.
+- An empty required layer (e.g. `mouth.png`) must keep `productionReady=false`;
+  repair it by supplying a mouth part (`repair --expressions`) rather than
+  auto-filling it.
 - Body layers must remain behind neck and face in back-to-front PSD order.
-- Do not claim paper-slip, seam, or hair-motion quality without a renderer
-  adapter that records and evaluates the captures in
-  `configs/motion-qa-contract.json`.
 
 ## Local PSD preview
 
