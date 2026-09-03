@@ -18,6 +18,7 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 - WebUI でのポーズ分割レビュー（品質状態表示・**ArmL/ArmR/LegL/LegR の「細分化/粗い」切替**・`pose-overrides.json` による永続化）
 - WebUI での candidate プレビュー（粗い Arm/脚・UpperArm / Forearm / Hand / Thigh / LowerLeg / Foot のサムネイル・クリック拡大・effective による active 表示）
 - WebUI での**関節位置編集と candidate 再生成**（肩/肘/手首/腰/膝/足首をドラッグ or 数値で調整 → `joint-edits.json` 保存 → pose_split 再実行で分割更新）
+- **Rig Assistant 連携用の出力仕様**（`docs/rig-assistant-output-spec.md` + `configs/schemas/*.schema.json`。PSD / rig-manifest / pose-landmarks / joint-edits と parent・characterSide・手動修正の読み取り契約を定義）
 - 口・閉じ目修復（`repair --expressions` / `--layer-overrides`）
 - WebUI レイヤー編集（表示/非表示・順序・単独表示・必須チェック・元画像比較・PSD再生成）
 - QA ゲート（`productionReady` は構造+表情登録の自動判定）
@@ -298,4 +299,32 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 
 ---
 
-NEXT ACTION: 次 Phase は (3) Rig Assistant 連携用の出力仕様完成（PSD / rig-manifest.json / pose-landmarks.json / parent / characterSide / 手動修正済み関節情報を、別プロジェクトから安定して読み取れる出力仕様として整備）→ (4) mouth 空問題の See-through 側改善。新規画像による GPU 回帰テストは当面行わない。
+## Rig Assistant 連携用の出力仕様（Phase 3 完了 2026-09-03）
+
+Rig Assistant 本体はこのリポジトリに実装しない。PSD Maker 側の出力を外部から安定して
+読める公開仕様として整備した。
+
+### 実装（feat: formalize Rig Assistant output spec with JSON schemas）
+- **`docs/rig-assistant-output-spec.md`** を作成
+  - 成果物への到達方法（`job.json` の `result` の相対パスを経由）
+  - PSD レイヤー規約（粗い ArmL/LegL vs 細分化 target、layer-contract 順、Body 最前面）
+  - rig-manifest（parent チェーン・quality の意味と Rig Assistant での扱い）
+  - pose-landmarks（1280 座標・character-side COCO・手動修正は confidence=1.0）
+  - joint-edits（差分のみ・regenerate/finalize/repair で反映）
+  - 読み取り手順（外部プロジェクト側の JS 例）と互換性ノート
+- **`configs/schemas/`** に JSON Schema を3点追加
+  - `rig-manifest.schema.json` / `pose-landmarks.schema.json` / `joint-edits.schema.json`
+  - 実ジョブの最新 pose_split 出力（parent 付き）がスキーマに適合することを確認済み
+- **`job.json` の `result` に pose 成果物参照を追加**（`poseArtifactPaths`）
+  - `rigManifest` / `poseLandmarks` / `jointEdits` の相対パス。Live2D 契約で pose 成功時のみ
+  - finalize と repair の両方で更新（repair は pose_split を --job-id で再実行するため、
+    ジョブ本体の processed/pose が最新）
+
+### 補足・制約
+- rig-manifest の `parent` は schemaVersion 1 の後期に追加。古いジョブ（armbent 等）の
+  rig-manifest.json には無い場合がある。`repair` で pose_split を再実行すると最新形式になる
+  （ドキュメントの互換性ノートに記載）
+
+---
+
+NEXT ACTION: 次 Phase は (4) mouth 空問題の See-through 側改善（See-through または既存 repair を利用した実用的 fallback。自動補完が安全でない場合は明確な手動修復導線を完成）。新規画像による GPU 回帰テストは当面行わない。
