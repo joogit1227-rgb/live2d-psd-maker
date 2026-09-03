@@ -24,7 +24,7 @@ export const config = {
       "@wdio/tauri-service",
       {
         appBinaryPath,
-        driverProvider: "external",
+        driverProvider: "embedded",
         autoInstallTauriDriver: false,
         autoDownloadEdgeDriver: true,
         captureBackendLogs: false,
@@ -42,3 +42,4 @@ export const config = {
   reporters: ["spec"],
   waitforTimeout: 30000,
 };
+

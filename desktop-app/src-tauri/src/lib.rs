@@ -413,9 +413,18 @@ async fn download_models(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(PipelineState::default())
+        .manage(PipelineState::default());
+
+    // E2E テスト用プラグイン（@wdio/tauri-service の embedded driver）。
+    // `wdio` feature が有効な場合のみ組み込む（release / 通常ビルドには含めない）。
+    #[cfg(feature = "wdio")]
+    let app = app
+        .plugin(tauri_plugin_wdio::init())
+        .plugin(tauri_plugin_wdio_webdriver::init());
+
+    app
         // ウィンドウを閉じるときに実行中の子プロセスを止める（取り残し防止）。
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { .. } = event {
@@ -690,4 +699,6 @@ mod tests {
         );
     }
 }
+
+
 

@@ -1,0 +1,18 @@
+{
+  "app": {
+    "security": {
+      "capabilities": [
+        "default",
+        {
+          "identifier": "wdio-test",
+          "description": "WDIO E2E テスト用（embedded WebDriver / execute API）。release ビルドには含めない。",
+          "windows": ["main"],
+          "permissions": [
+            "wdio:default",
+            "wdio-webdriver:default"
+          ]
+        }
+      ]
+    }
+  }
+}
