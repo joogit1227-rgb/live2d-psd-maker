@@ -221,4 +221,23 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 
 ---
 
-NEXT ACTION: 次 Phase 候補は (1) 脚の coarse/subdivided 切替（layer-contract への粗い脚レイヤー追加が必要）(2) 関節編集・画像編集 (3) Rig Assistant 連携（parent メタデータ活用）(4) mouth 空問題（See-through 起因）の調査。新規画像による GPU 回帰テストは当面行わない。
+## Mouth 空レイヤー対策 + 脚の扱い改善（実装完了 2026-09-03）
+
+### Mouth 空レイヤー対策（feat: detect empty mouth layer with actionable warning）
+- See-through が mouth.png を「透明な空レイヤー」として生成するケースを検出
+  - `src/qa.mjs` の `requiredLayerIssues()` が、必須レイヤー不足を **missing（ソースなし）/ empty（ソースはあるが可視ピクセル 0）** に区別し、`qa-report.json` の `requiredIssues` に記録
+- WebUI: `listLayers` が empty な必須レイヤーを一覧から除外し、`requiredIssues` を返す
+  - 「不足: Mouth（空レイヤー）」表示 + 警告「口レイヤーが生成されませんでした」「元画像または別画像で口パーツを用意してください」+ repair コマンド案内（`npm run still2rig-psd -- repair JOB --expressions <dir>`）
+- 自動生成・補完はしない。正常ジョブでは挙動不変（requiredIssues 空）
+
+### 脚の扱い改善（feat: refine leg status display in pose panel）
+- WebUI の脚セクション表示を改善
+  - **Foot unavailable → 「靴なし（素足の可能性）」** と明示（footwear 空を欠落ではなく意図的状態として表示）
+  - low-confidence → 「低信頼」、ambiguous → 状態ラベル付き「候補なし」
+- **粗い脚 fallback の構造整理**
+  - `src/psd.mjs` の `expandPoseContract` Bottomwear 分岐に、将来 layer-contract へ粗い脚 target（例: LegL/LegR = ['legwear.png']）を追加した場合の展開方法をコメント化
+  - `configs/layer-contract.json` の description に脚の扱いを注記
+
+---
+
+NEXT ACTION: 次 Phase 候補は (1) 脚の coarse/subdivided 切替（layer-contract への粗い脚 target 追加 + expandPoseContract 拡張）(2) 関節編集・画像編集 (3) Rig Assistant 連携（parent メタデータ活用）(4) mouth 空問題の See-through 側調査。新規画像による GPU 回帰テストは当面行わない。
