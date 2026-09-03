@@ -12,7 +12,14 @@ interface LayerList {
   schemaVersion: number;
   contractName: string;
   required: string[];
+  requiredIssues?: RequiredIssue[];
   layers: LayerInfo[];
+}
+
+interface RequiredIssue {
+  target: string;
+  issue: 'missing' | 'empty' | 'unexpected-missing';
+  source: string | null;
 }
 
 interface RebuildResult {
@@ -82,6 +89,7 @@ export function initLayerEditor(): void {
   const select = document.querySelector<HTMLSelectElement>('#generated-psd-select')!;
   const list = document.querySelector<HTMLUListElement>('#layer-list')!;
   const requiredNode = document.querySelector<HTMLElement>('#layer-required')!;
+  const warningsNode = document.querySelector<HTMLElement>('#layer-warnings')!;
   const rebuildButton = document.querySelector<HTMLButtonElement>('#layer-rebuild')!;
   const compareToggle = document.querySelector<HTMLButtonElement>('#layer-compare-toggle')!;
   const soloReset = document.querySelector<HTMLButtonElement>('#layer-solo-reset')!;
@@ -91,6 +99,7 @@ export function initLayerEditor(): void {
   let currentJob: string | null = null;
   let layers: LayerInfo[] = [];
   let required: string[] = [];
+  let requiredIssues: RequiredIssue[] = [];
   let soloTarget: string | null = null;
 
   async function loadLayers(jobId: string): Promise<void> {
@@ -105,11 +114,14 @@ export function initLayerEditor(): void {
       const data = await fetchJson<LayerList>(`/api/jobs/${encodeURIComponent(jobId)}/layers`);
       layers = data.layers;
       required = data.required;
+      requiredIssues = data.requiredIssues ?? [];
       renderRequired();
+      renderWarnings();
       renderList();
       void loadPose(jobId);
     } catch (error) {
       requiredNode.textContent = error instanceof Error ? error.message : 'レイヤー情報を読み込めませんでした';
+      warningsNode.replaceChildren();
     }
   }
 
@@ -352,10 +364,46 @@ export function initLayerEditor(): void {
       requiredNode.classList.add('ok');
     } else {
       const parts: string[] = [];
-      if (missing.length) parts.push(`不足: ${missing.join(', ')}`);
+      const describeMissing = (target: string) => {
+        const issue = requiredIssues.find((entry) => entry.target === target);
+        return issue?.issue === 'empty' ? `${target}（空レイヤー）` : target;
+      };
+      if (missing.length) parts.push(`不足: ${missing.map(describeMissing).join(', ')}`);
       if (hidden.length) parts.push(`非表示: ${hidden.join(', ')}`);
       requiredNode.textContent = parts.join(' ・ ');
       requiredNode.classList.remove('ok');
+    }
+  }
+
+  function renderWarnings(): void {
+    warningsNode.replaceChildren();
+    for (const issue of requiredIssues) {
+      const div = document.createElement('div');
+      div.className = 'layer-warning';
+      if (issue.target === 'Mouth' && issue.issue === 'empty') {
+        const p1 = document.createElement('p');
+        p1.textContent = '口レイヤーが生成されませんでした（mouth.png が空です）。';
+        const p2 = document.createElement('p');
+        p2.textContent = '元画像または別画像で口パーツを用意してください。';
+        div.append(p1, p2);
+        if (currentJob) {
+          const p3 = document.createElement('p');
+          p3.append('repair で口パーツを差し替える: ');
+          const code = document.createElement('code');
+          code.textContent = `npm run still2rig-psd -- repair ${currentJob} --expressions <口画像のあるディレクトリ>`;
+          p3.append(code);
+          div.append(p3);
+        }
+      } else if (issue.issue === 'empty') {
+        const p = document.createElement('p');
+        p.textContent = `レイヤー「${issue.target}」が空です（${issue.source ?? 'ソース'} に可視ピクセルがありません）。`;
+        div.append(p);
+      } else {
+        const p = document.createElement('p');
+        p.textContent = `必要なレイヤー「${issue.target}」がありません（元画像に写っていない可能性があります）。`;
+        div.append(p);
+      }
+      warningsNode.append(div);
     }
   }
 

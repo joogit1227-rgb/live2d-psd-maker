@@ -33,6 +33,41 @@ function findLayerFile(layerDir, names) {
   return names.map((name) => path.join(layerDir, name)).find((file) => fs.existsSync(file));
 }
 
+/**
+ * For required targets that are missing from the built PSD, distinguish:
+ *   - 'missing' : no source file exists under processed/layers
+ *   - 'empty'   : a source file exists but has zero visible pixels
+ *                 (e.g. See-through produced a fully transparent mouth.png)
+ * This lets the UI tell "口レイヤーが生成されなかった" from "元画像の問題".
+ */
+function requiredLayerIssues(contract, layerDir, positions, alphaThreshold) {
+  const issues = [];
+  const required = [...new Set(contract.layers.filter((entry) => entry.required).map((entry) => entry.target))];
+  for (const target of required) {
+    if (positions.has(target)) continue;
+    const entry = (contract.layers || []).find((candidate) => candidate.target === target);
+    if (!entry) {
+      issues.push({ target, issue: 'missing', source: null });
+      continue;
+    }
+    const names = Array.isArray(entry.sources) ? entry.sources : entry.source ? [entry.source] : [];
+    const sourceFile = findLayerFile(layerDir, names);
+    if (!sourceFile) {
+      issues.push({ target, issue: 'missing', source: null });
+      continue;
+    }
+    const image = readPngRgba(sourceFile);
+    let visible = 0;
+    for (let i = 3; i < image.data.length; i += 4) {
+      if (image.data[i] > alphaThreshold) visible += 1;
+    }
+    issues.push(visible === 0
+      ? { target, issue: 'empty', source: path.basename(sourceFile) }
+      : { target, issue: 'unexpected-missing', source: path.basename(sourceFile) });
+  }
+  return issues;
+}
+
 function artworkStats(image, alphaThreshold) {
   let left = image.width;
   let top = image.height;
@@ -204,6 +239,10 @@ export function runQa({ psdFile, layerDir, buildReportFile, reportFile, contract
   const blockingChecks = Object.fromEntries(Object.entries(checks).filter(([name]) => !['productionExpressions', 'expressionRegistration', 'expressionArtwork'].includes(name)));
   const structuralPass = Object.values(blockingChecks).every(Boolean);
   const productionReady = structuralPass && checks.productionExpressions && checks.expressionRegistration && checks.expressionArtwork;
+  // 必須レイヤーが PSD に無い場合の理由（missing / empty）を記録する。
+  // empty は See-through が mouth.png 等を「透明な空レイヤー」として生成した
+  // ケースで、単なるソース欠落（missing）とは区別して UI に伝える。
+  const requiredIssues = requiredLayerIssues(contract, layerDir, positions, defaults.quality.alphaThreshold);
   const report = {
     schemaVersion: 1,
     contract: isAnime25 ? 'anime25' : 'live2d',
@@ -211,6 +250,7 @@ export function runQa({ psdFile, layerDir, buildReportFile, reportFile, contract
     canvas: [psd.width, psd.height],
     layerOrder: names,
     checks,
+    requiredIssues,
     structuralPass,
     productionReady,
     registration,

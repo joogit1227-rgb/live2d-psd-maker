@@ -133,6 +133,15 @@ function listLayers(jobRoot) {
   const contract = resolveContract(jobRoot);
   const edits = readLayerEdits(jobRoot);
   const layerDir = path.join(jobRoot, 'processed', 'layers');
+  // QA が記録した必須レイヤーの不足理由（missing / empty）を UI に渡す。
+  // empty = ソースはあるが可視ピクセル 0（例: See-through が mouth.png を
+  // 透明で生成）。buildPsd が PSD に入れない空レイヤーは一覧から除外し、
+  // レイヤーリストと実際の PSD のズレを防ぐ。
+  const qaReport = readJson(path.join(jobRoot, 'reports', 'qa-report.json'));
+  const requiredIssues = qaReport?.requiredIssues ?? [];
+  const emptyTargets = new Set(requiredIssues
+    .filter((issue) => issue.issue === 'empty')
+    .map((issue) => issue.target));
   const order = edits.order.length
     ? edits.order
     : [...new Set(contract.layers.map((entry) => entry.target))];
@@ -142,12 +151,14 @@ function listLayers(jobRoot) {
     if (!entry) continue;
     const source = sourceCandidates(entry).find((name) => fs.existsSync(path.join(layerDir, name)));
     if (!source) continue;
+    if (emptyTargets.has(target)) continue;
     layers.push({ target, source, visible: edits.visibility?.[target] ?? true });
   }
   return {
     schemaVersion: 1,
     contractName: manifest?.result?.contract ?? 'anime25',
     required: [...new Set(contract.layers.filter((entry) => entry.required).map((entry) => entry.target))],
+    requiredIssues,
     layers,
   };
 }
