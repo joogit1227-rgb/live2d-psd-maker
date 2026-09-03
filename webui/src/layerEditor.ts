@@ -576,7 +576,7 @@ export function initLayerEditor(): void {
           p3.append(code);
           div.append(p3);
           const p4 = document.createElement('p');
-          p4.textContent = 'フォルダーに mouth.png（口の基本・必須）を置きます。表情を使う場合は mouth_open.png / mouth_close.png / eye_close.png も置けます。';
+          p4.textContent = 'フォルダーに mouth.png（口の基本レイヤー）を透過 PNG で置きます。';
           div.append(p4);
         }
       } else if (issue.issue === 'empty') {

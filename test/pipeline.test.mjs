@@ -29,11 +29,11 @@ function fixture(root, ...args) {
   return layerDir;
 }
 
-function buildAndQa(root, layerDir, previewPlaceholders = false) {
+function buildAndQa(root, layerDir) {
   const psdFile = path.join(root, 'output', 'fixture.psd');
   const buildReportFile = path.join(root, 'reports', 'build.json');
   const qaReportFile = path.join(root, 'reports', 'qa.json');
-  const build = buildPsd({ layerDir, output: psdFile, reportFile: buildReportFile, previewPlaceholders });
+  const build = buildPsd({ layerDir, output: psdFile, reportFile: buildReportFile });
   const qa = runQa({ psdFile, layerDir, buildReportFile, reportFile: qaReportFile });
   return { build, qa, psdFile };
 }
@@ -42,44 +42,19 @@ afterEach(() => {
   while (roots.length) fs.rmSync(roots.pop(), { recursive: true, force: true });
 });
 
-test('builds a production-structure-ready PSD with safe body/neck/face order', () => {
+test('builds a production-structure-ready live2d PSD with safe layer order', () => {
   const root = tempRoot('ready');
   const result = buildAndQa(root, fixture(root));
+  assert.equal(result.qa.contract, 'live2d');
   assert.equal(result.qa.structuralPass, true);
   assert.equal(result.qa.productionReady, true);
-  assert.equal(result.build.placeholders.length, 0);
-  assert.ok(result.build.layerOrder.indexOf('handwear') < result.build.layerOrder.indexOf('topwear'));
-  assert.ok(result.build.layerOrder.indexOf('topwear') < result.build.layerOrder.indexOf('neck'));
-  assert.equal(result.qa.checks.armsBehindTopwear, true);
-  assert.ok(result.build.layerOrder.indexOf('neck') < result.build.layerOrder.indexOf('face'));
+  assert.equal(result.qa.checks.bodyBehindFace, true);
+  assert.equal(result.qa.checks.facePartsInFront, true);
+  assert.equal(result.qa.checks.frontHairInFront, true);
+  assert.ok(result.build.layerOrder.indexOf('BackHair') < result.build.layerOrder.indexOf('Topwear'));
+  assert.ok(result.build.layerOrder.indexOf('Topwear') < result.build.layerOrder.indexOf('Neck'));
+  assert.ok(result.build.layerOrder.indexOf('Neck') < result.build.layerOrder.indexOf('Face'));
   assert.ok(fs.statSync(result.psdFile).size > 1000);
-});
-
-test('rejects the 24px shifted mouth negative fixture', () => {
-  const root = tempRoot('shifted');
-  const result = buildAndQa(root, fixture(root, '--mouth-shift', '24'));
-  assert.equal(result.qa.structuralPass, true);
-  assert.equal(result.qa.registration.checks.mouthWithinTolerance, false);
-  assert.equal(result.qa.productionReady, false);
-});
-
-test('rejects a filled face-colored closed-mouth patch', () => {
-  const root = tempRoot('mouth-patch');
-  const result = buildAndQa(root, fixture(root, '--mouth-patch'));
-  assert.equal(result.qa.structuralPass, true);
-  assert.equal(result.qa.mouthArtwork.checks.compactCloseMouth, false);
-  assert.equal(result.qa.mouthArtwork.checks.closedMouthIsLineArtwork, false);
-  assert.equal(result.qa.mouthArtwork.checks.noBrightMouthFill, false);
-  assert.equal(result.qa.productionReady, false);
-});
-
-test('labels expression placeholders as preview-only', () => {
-  const root = tempRoot('preview');
-  const result = buildAndQa(root, fixture(root, '--without-expressions'), true);
-  assert.equal(result.qa.structuralPass, true);
-  assert.equal(result.build.placeholders.length, 1);
-  assert.deepEqual(result.build.missingProduction, ['eye_close']);
-  assert.equal(result.qa.productionReady, false);
 });
 
 test('runs prepare, local result, and finalize through the public CLI', () => {
@@ -167,7 +142,7 @@ test('finalizes from a PNG layer directory (--from-layers)', () => {
   assert.ok(layers.layers.some((entry) => entry.name === 'face.png'));
 });
 
-test('finalizes with the Live2D contract (--contract live2d)', () => {
+test('finalizes with the Live2D contract by default', () => {
   const fixtureRoot = tempRoot('live2d');
   const layerDir = fixture(fixtureRoot);
   const jobId = `live2d-${process.pid}-${Date.now()}`;
@@ -178,7 +153,6 @@ test('finalizes with the Live2D contract (--contract live2d)', () => {
     path.join(PROJECT_ROOT, 'bin', 'still2rig-psd.mjs'),
     'finalize', jobId,
     '--from-layers', layerDir,
-    '--contract', 'live2d',
   ], { cwd: PROJECT_ROOT, encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 });
   assert.equal(finalized.status, 0, finalized.stderr);
   const job = JSON.parse(fs.readFileSync(path.join(jobDir, 'job.json'), 'utf8'));
@@ -189,7 +163,6 @@ test('finalizes with the Live2D contract (--contract live2d)', () => {
   assert.equal(qa.contract, 'live2d');
   assert.equal(qa.checks.bodyBehindFace, true);
   assert.equal(qa.checks.facePartsInFront, true);
-  assert.equal(qa.registration, null);
 });
 
 test('split-lr generates, adopts, and rejects a left/right split candidate', () => {
@@ -238,32 +211,4 @@ test('split-lr generates, adopts, and rejects a left/right split candidate', () 
   assert.equal(fs.existsSync(path.join(jobDir, 'processed', 'layers', 'eyewhite-l.png')), false);
   assert.equal(fs.existsSync(path.join(jobDir, 'processed', 'layers', 'eyewhite-r.png')), false);
   assert.ok(fs.existsSync(path.join(jobDir, 'processed', 'layers', 'eyewhite.png')));
-});
-
-test('finalizes from an existing PSD (--from-psd)', () => {
-  const fixtureRoot = tempRoot('from-psd');
-  const layerDir = fixture(fixtureRoot);
-  const jobId = `from-psd-${process.pid}-${Date.now()}`;
-  const source = path.join(layerDir, 'face.png');
-  prepareJob(source, jobId);
-  const jobDir = path.join(STATE_ROOT, 'jobs', jobId);
-  roots.push(jobDir);
-  const psdFile = path.join(fixtureRoot, 'input.psd');
-  const buildReportFile = path.join(fixtureRoot, 'build.json');
-  buildPsd({ layerDir, output: psdFile, reportFile: buildReportFile });
-  const finalized = spawnSync('node', [
-    path.join(PROJECT_ROOT, 'bin', 'still2rig-psd.mjs'),
-    'finalize', jobId,
-    '--from-psd', psdFile,
-    '--contract', 'anime25',
-  ], { cwd: PROJECT_ROOT, encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 });
-  assert.equal(finalized.status, 0, finalized.stderr);
-  const job = JSON.parse(fs.readFileSync(path.join(jobDir, 'job.json'), 'utf8'));
-  assert.equal(job.result.contract, 'anime25');
-  assert.equal(job.state, 'production-structure-ready', JSON.stringify(job.result, null, 2));
-  assert.equal(job.result.productionReady, true);
-  const manifestFile = path.join(jobDir, 'processed', 'layers.json');
-  assert.ok(fs.existsSync(manifestFile));
-  const layers = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
-  assert.equal(layers.source, 'psd');
 });

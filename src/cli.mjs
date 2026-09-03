@@ -10,7 +10,6 @@ import {
   PROJECT_ROOT,
   loadDefaults,
   loadLayerContract,
-  loadLayerMap,
   parseOptions,
   readJson,
   relativeProjectPath,
@@ -25,8 +24,8 @@ Usage:
   still2rig-psd doctor [--json]
   still2rig-psd prepare IMAGE [--name JOB]
   still2rig-psd run JOB [--backend local] [--group-offload]
-  still2rig-psd finalize JOB [--from-psd FILE | --from-layers DIR] [--contract anime25|live2d] [--expressions DIR] [--layer-overrides DIR] [--preview-placeholders] [--jsonl]
-  still2rig-psd repair JOB [--from-psd FILE | --from-layers DIR] [--contract anime25|live2d] [--expressions DIR] [--layer-overrides DIR] [--preview-placeholders] [--jsonl]
+  still2rig-psd finalize JOB [--from-psd FILE | --from-layers DIR] [--expressions DIR] [--layer-overrides DIR] [--jsonl]
+  still2rig-psd repair JOB [--from-psd FILE | --from-layers DIR] [--expressions DIR] [--layer-overrides DIR] [--jsonl]
   still2rig-psd split-lr JOB --layer NAME.png [--adopt|--reject]
   still2rig-psd status [JOB] [--json]
   still2rig-psd models status
@@ -183,35 +182,33 @@ function assembleArtifacts({ jobId, root, options, outputPsd, layerDir, reportsR
   // sources から採用できるようにする。失敗時は candidate なしで続行し、
   // 粗いレイヤー（ArmL/ArmR 等）構成のまま PSD を組み立てる。
   let rigManifest = null;
-  if (options['contract'] !== 'anime25') {
-    try {
-      const poseRoot = path.join(root, 'processed', 'pose');
-      // 手動修正済みの関節位置（joint-edits.json）があれば candidate 生成に反映する。
-      // 保存された編集は、以後の finalize / repair / rebuild でも pose_split 再実行時に
-      // 自動的に再利用される（WebUI の「再生成」と同一の反映経路）。
-      const poseArgs = ['--job-id', jobId];
-      const jointEditsFile = path.join(poseRoot, 'joint-edits.json');
-      if (fs.existsSync(jointEditsFile)) poseArgs.push('--joints-file', jointEditsFile);
-      runPython('pose_split.py', poseArgs, localEnvironment().python);
-      rigManifest = readJson(path.join(poseRoot, 'rig-manifest.json'));
-      for (const candidate of rigManifest.candidates || []) {
-        if (candidate.quality !== 'accepted') continue;
-        const srcCand = path.join(poseRoot, 'candidates', `${candidate.target}.png`);
-        if (fs.existsSync(srcCand)) fs.copyFileSync(srcCand, path.join(layerDir, `${candidate.target}.png`));
-      }
-    } catch (error) {
-      console.error(`[pose-split] skipped: ${error.message}`);
-      rigManifest = null;
+  try {
+    const poseRoot = path.join(root, 'processed', 'pose');
+    // 手動修正済みの関節位置（joint-edits.json）があれば candidate 生成に反映する。
+    // 保存された編集は、以後の finalize / repair / rebuild でも pose_split 再実行時に
+    // 自動的に再利用される（WebUI の「再生成」と同一の反映経路）。
+    const poseArgs = ['--job-id', jobId];
+    const jointEditsFile = path.join(poseRoot, 'joint-edits.json');
+    if (fs.existsSync(jointEditsFile)) poseArgs.push('--joints-file', jointEditsFile);
+    runPython('pose_split.py', poseArgs, localEnvironment().python);
+    rigManifest = readJson(path.join(poseRoot, 'rig-manifest.json'));
+    for (const candidate of rigManifest.candidates || []) {
+      if (candidate.quality !== 'accepted') continue;
+      const srcCand = path.join(poseRoot, 'candidates', `${candidate.target}.png`);
+      if (fs.existsSync(srcCand)) fs.copyFileSync(srcCand, path.join(layerDir, `${candidate.target}.png`));
     }
+  } catch (error) {
+    console.error(`[pose-split] skipped: ${error.message}`);
+    rigManifest = null;
   }
   const buildReportFile = path.join(reportsRoot, 'psd-build.json');
-  // 既定契約は Live2D。Anime2.5 互換は明示的に --contract anime25 で選ぶ。
-  let contract = options['contract'] === 'anime25' ? loadLayerMap() : loadLayerContract();
+  // 既定契約は Live2D。
+  let contract = loadLayerContract();
   // ポーズ分割が成功したら、ArmL/ArmR を accepted な細分化レイヤーへ置換し、
   // 脚（Thigh/LowerLeg/Foot）を Bottomwear の後ろへ追加する。WebUI の
   // rebuild と同じ resolvePoseContract を使い、ユーザー override があれば
   // それを優先する（自動判定 → 粗い Arm fallback の順）。
-  if (rigManifest && options['contract'] !== 'anime25') {
+  if (rigManifest) {
     const poseOverridesFile = path.join(root, 'processed', 'pose', 'pose-overrides.json');
     const overrides = fs.existsSync(poseOverridesFile) ? readJson(poseOverridesFile) : {};
     contract = resolvePoseContract(contract, rigManifest, overrides);
@@ -221,13 +218,12 @@ function assembleArtifacts({ jobId, root, options, outputPsd, layerDir, reportsR
     layerDir,
     output: outputPsd,
     reportFile: buildReportFile,
-    previewPlaceholders: Boolean(options['preview-placeholders']),
     contract,
   });
   const qaReportFile = path.join(reportsRoot, 'qa-report.json');
   emitJsonl(options, { type: 'stage', stage: 'qa' });
   const qa = runQa({ psdFile: outputPsd, layerDir, buildReportFile, reportFile: qaReportFile, contract });
-  return { build, qa, outputPsd, qaReportFile, contactSheet, buildReportFile, inspectionReport, contractName: options['contract'] === 'anime25' ? 'anime25' : 'live2d' };
+  return { build, qa, outputPsd, qaReportFile, contactSheet, buildReportFile, inspectionReport, contractName: 'live2d' };
 }
 
 function finalize(jobId, options) {
@@ -439,19 +435,11 @@ function modelsDownload(options) {
 }
 
 function selfTest() {
-  // 契約（layer-map.json / layer-contract.json）のレイヤー順が、
+  // 契約（layer-contract.json）のレイヤー順が、
   // レンダラの描画前提（body が顔より後ろ等）を満たすことを自動検証する。
-  const anime = loadLayerMap();
   const live = loadLayerContract();
-  const indexOf = (map) => (name) => map.layers.map((entry) => entry.target).indexOf(name);
-  const ai = indexOf(anime);
-  const li = indexOf(live);
+  const li = (name) => live.layers.map((entry) => entry.target).indexOf(name);
   const checks = {
-    animeBodyBeforeNeck: ai('topwear') < ai('neck'),
-    animeArmsBehindTopwear: ai('handwear') < ai('topwear'),
-    animeNeckBeforeFace: ai('neck') < ai('face'),
-    animeFaceBeforeEyes: ai('face') < ai('eyewhite'),
-    animeExpressionsBeforeFrontHair: ai('eye_close') < ai('front hair'),
     liveBodyBeforeFace: ['BackHair', 'Bottomwear', 'Topwear', 'Neck'].every((name) => li(name) < li('Face')),
     liveFacePartsInFront: ['EyeWhiteL', 'EyeL', 'EyeR', 'Mouth'].every((name) => li('Face') < li(name)),
     liveFrontHairLast: ['Face', 'Mouth'].every((name) => li(name) < li('FrontHair')),

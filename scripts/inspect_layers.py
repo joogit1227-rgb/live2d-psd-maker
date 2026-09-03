@@ -31,10 +31,10 @@ except ImportError:  # pragma: no cover - venv-only dependency
 
 
 OPTIONAL_DROP = {"bottomwear.png", "handwear.png", "earwear.png", "headwear.png"}
-# 口・目の差し替え可能レイヤー。mouth.png は口の基本（閉じ口）で、See-through が
-# 空のまま生成してしまうケース（口 empty）の修復に必須。mouth_open / mouth_close /
-# eye_close は表情（アニメーション）用レイヤー。--expressions はこれらを一括で差し替える。
-EXPRESSION_FILES = {"mouth.png", "mouth_open.png", "mouth_close.png", "eye_close.png"}
+# --expressions で差し替え可能なレイヤー。Live2D 契約では口の基本レイヤー
+# （mouth.png = Mouth）だけが該当する。See-through が mouth.png を空のまま生成する
+# ケース（口 empty）の手動修復で、ユーザーが用意した透過 PNG をここで差し替える。
+EXPRESSION_FILES = {"mouth.png"}
 
 
 def locate_layer_dir(root: Path) -> Path:

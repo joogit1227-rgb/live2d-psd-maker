@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate small synthetic full-canvas PNG layers for tests."""
+"""Generate small synthetic full-canvas PNG layers for tests (Live2D sources)."""
 
 from __future__ import annotations
 
@@ -22,9 +22,6 @@ def save_rect(root: Path, name: str, box, color):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--mouth-shift", type=int, default=0)
-    parser.add_argument("--mouth-patch", action="store_true")
-    parser.add_argument("--without-expressions", action="store_true")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
 
@@ -44,18 +41,9 @@ def main():
     image.save(args.output / "irides.png")
     image = layer()
     draw = ImageDraw.Draw(image)
-    if args.mouth_patch:
-        draw.rounded_rectangle((34, 44, 62, 60), radius=5, fill=(250, 245, 240, 255))
-    else:
-        draw.arc((40, 46, 56, 55), 10, 170, fill=(150, 45, 45, 255), width=3)
+    # 口は線画（Live2D Mouth 相当）。口 empty 修復テストはこの mouth.png を使う。
+    draw.arc((40, 46, 56, 55), 10, 170, fill=(150, 45, 45, 255), width=3)
     image.save(args.output / "mouth.png")
-    if not args.without_expressions:
-        save_rect(args.output, "mouth_open.png", (42 + args.mouth_shift, 48, 54 + args.mouth_shift, 56), (90, 20, 25, 255))
-        image = layer()
-        draw = ImageDraw.Draw(image)
-        draw.rectangle((33, 32, 41, 37), fill=(70, 30, 20, 255))
-        draw.rectangle((55, 32, 63, 37), fill=(70, 30, 20, 255))
-        image.save(args.output / "eye_close.png")
     save_rect(args.output, "front hair.png", (20, 5, 76, 28), (85, 45, 25, 255))
 
 

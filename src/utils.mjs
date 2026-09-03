@@ -72,10 +72,6 @@ export function loadDefaults() {
   return readJson(path.join(PROJECT_ROOT, 'configs', 'default.json'));
 }
 
-export function loadLayerMap() {
-  return readJson(path.join(PROJECT_ROOT, 'configs', 'layer-map.json'));
-}
-
 export function loadLayerContract() {
   return readJson(path.join(PROJECT_ROOT, 'configs', 'layer-contract.json'));
 }
@@ -94,7 +90,7 @@ export function parseOptions(argv) {
       continue;
     }
     const key = token.slice(2);
-    if (['preview-placeholders', 'json', 'adopt', 'reject', 'jsonl', 'group-offload'].includes(key)) {
+    if (['json', 'adopt', 'reject', 'jsonl', 'group-offload'].includes(key)) {
       options[key] = true;
       continue;
     }

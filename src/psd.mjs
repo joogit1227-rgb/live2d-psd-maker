@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { initializeCanvas, readPsd, writePsdBuffer } from 'ag-psd';
-import { loadLayerMap, relativeProjectPath, sha256File, writeJson } from './utils.mjs';
+import { loadLayerContract, relativeProjectPath, sha256File, writeJson } from './utils.mjs';
 
 function imageData(width, height) {
   return { width, height, data: new Uint8ClampedArray(width * height * 4) };
@@ -312,7 +312,7 @@ export function resolveArmEffective(resolvedContract, layerDir) {
   return { ArmL, ArmR };
 }
 
-export function buildPsd({ layerDir, output, reportFile, previewPlaceholders = false, contract = loadLayerMap(), edits = null }) {
+export function buildPsd({ layerDir, output, reportFile, contract = loadLayerContract(), edits = null }) {
   const map = contract;
   const resolveOrderedTargets = () => {
     if (!edits?.order?.length) {
@@ -339,20 +339,14 @@ export function buildPsd({ layerDir, output, reportFile, previewPlaceholders = f
     const sourceName = firstExistingSource(entry, layerDir);
     if (!sourceName) continue;
     const source = path.join(layerDir, sourceName);
-    if (!selected.has(entry.target) || entry.override) selected.set(entry.target, { ...entry, source, sourceName });
-  }
-  const placeholders = [];
-  if (previewPlaceholders && !selected.has('mouth_open') && selected.has('mouth_close')) {
-    selected.set('mouth_open', { target: 'mouth_open', source: selected.get('mouth_close').source, placeholder: true });
-    placeholders.push({ layer: 'mouth_open', copiedFrom: 'mouth_close' });
+    if (!selected.has(entry.target)) selected.set(entry.target, { ...entry, source, sourceName });
   }
 
   const requiredTargets = [...new Set(map.layers.filter((entry) => entry.required).map((entry) => entry.target))];
-  const productionTargets = [...new Set(map.layers.filter((entry) => entry.requiredForProduction).map((entry) => entry.target))];
   const missingRequired = requiredTargets.filter((target) => !selected.has(target));
   if (missingRequired.length) throw new Error(`Missing required layers: ${missingRequired.join(', ')}`);
 
-  // レイヤーは契約（layer-contract.json / layer-map.json）の並び順で配置する。
+  // レイヤーは契約（layer-contract.json）の並び順で配置する。
   // Live2D 契約では body → neck → face → 顔パーツ → front hair の順になり、
   // 先に置いたレイヤーほど後ろ（下）に描画される。Cubism はこの順序を
   // 「後ろから前」の積み重ねとして読み込む前提。
@@ -369,7 +363,6 @@ export function buildPsd({ layerDir, output, reportFile, previewPlaceholders = f
     layers.push({ name: target, left: 0, top: 0, right: width, bottom: height, imageData: data });
   }
   const names = layers.map((layer) => layer.name);
-  const missingProduction = productionTargets.filter((target) => !names.includes(target));
   fs.mkdirSync(path.dirname(output), { recursive: true });
   const psd = { width, height, imageData: composite(layers, width, height), children: layers };
   fs.writeFileSync(output, writePsdBuffer(psd));
@@ -391,9 +384,6 @@ export function buildPsd({ layerDir, output, reportFile, previewPlaceholders = f
     sha256: sha256File(output),
     canvas: [width, height],
     layerOrder: names,
-    placeholders,
-    missingProduction,
-    productionReady: missingProduction.length === 0 && placeholders.length === 0,
   };
   writeJson(reportFile, report);
   return report;

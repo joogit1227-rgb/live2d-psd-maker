@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, test } from 'node:test';
 import { buildPsd, readPngRgba, writePngRgba } from '../src/psd.mjs';
 import { runQa } from '../src/qa.mjs';
-import { loadLayerContract, loadLayerMap, PROJECT_ROOT } from '../src/utils.mjs';
+import { loadLayerContract, PROJECT_ROOT } from '../src/utils.mjs';
 
 const roots = [];
 
@@ -18,7 +18,7 @@ afterEach(() => {
   while (roots.length) fs.rmSync(roots.pop(), { recursive: true, force: true });
 });
 
-function makePng(layerDir, name) {
+function makePng(layerDir, name, visible = true) {
   const image = { width: 8, height: 8, data: new Uint8ClampedArray(8 * 8 * 4) };
   for (let y = 0; y < 8; y += 1) {
     for (let x = 0; x < 8; x += 1) {
@@ -26,10 +26,19 @@ function makePng(layerDir, name) {
       image.data[index] = 100 + x * 4;
       image.data[index + 1] = 120;
       image.data[index + 2] = 140;
-      image.data[index + 3] = x < 4 ? 255 : 0;
+      image.data[index + 3] = visible && x < 4 ? 255 : 0;
     }
   }
   writePngRgba(path.join(layerDir, name), image);
+}
+
+function live2dLayerDir(layerDir, mouthVisible = true) {
+  fs.mkdirSync(layerDir, { recursive: true });
+  for (const name of ['back hair.png', 'topwear.png', 'neck.png', 'face.png', 'eyewhite.png', 'irides.png', 'mouth.png', 'front hair.png']) {
+    makePng(layerDir, name);
+  }
+  if (!mouthVisible) makePng(layerDir, 'mouth.png', false);
+  return layerDir;
 }
 
 test('layer-contract.json defines unique targets with non-empty sources', () => {
@@ -42,58 +51,77 @@ test('layer-contract.json defines unique targets with non-empty sources', () => 
   }
   const required = contract.layers.filter((entry) => entry.required).map((entry) => entry.target);
   assert.ok(required.length > 0, 'contract must declare required layers');
-  // 既存 Anime2.5 契約は互換確認用に残っている
-  const anime = loadLayerMap();
-  assert.ok(anime.layers.some((entry) => entry.requiredForProduction), 'anime25 contract exposes production expressions');
 });
 
-test('buildPsd applies visibility and order edits', () => {
+test('buildPsd applies visibility and order edits (live2d contract)', () => {
   const root = tempRoot('edits');
-  const layerDir = path.join(root, 'layers');
-  fs.mkdirSync(layerDir, { recursive: true });
-  for (const name of ['back hair.png', 'topwear.png', 'neck.png', 'face.png', 'eyewhite.png', 'irides.png', 'mouth.png', 'front hair.png']) {
-    makePng(layerDir, name);
-  }
+  const layerDir = live2dLayerDir(path.join(root, 'layers'));
   const output = path.join(root, 'out.psd');
   const reportFile = path.join(root, 'build.json');
 
-  const base = buildPsd({ layerDir, output, reportFile, contract: loadLayerMap() });
-  assert.ok(base.layerOrder.includes('face'));
-  assert.ok(base.layerOrder.includes('back hair'));
-  assert.ok(base.layerOrder.indexOf('back hair') < base.layerOrder.indexOf('front hair'));
+  const base = buildPsd({ layerDir, output, reportFile, contract: loadLayerContract() });
+  assert.ok(base.layerOrder.includes('Face'));
+  assert.ok(base.layerOrder.includes('Mouth'));
+  assert.ok(base.layerOrder.includes('BackHair'));
+  assert.ok(base.layerOrder.indexOf('BackHair') < base.layerOrder.indexOf('Face'));
+  assert.ok(base.layerOrder.indexOf('Face') < base.layerOrder.indexOf('FrontHair'));
 
   // 非表示（必須でないレイヤー。必須レイヤーを隠すと buildPsd が正しく拒否する）
-  const hidden = buildPsd({ layerDir, output, reportFile, contract: loadLayerMap(), edits: { visibility: { 'back hair': false }, order: [] } });
-  assert.equal(hidden.layerOrder.includes('back hair'), false);
-  assert.ok(hidden.layerOrder.includes('face'));
+  const hidden = buildPsd({
+    layerDir,
+    output,
+    reportFile,
+    contract: loadLayerContract(),
+    edits: { visibility: { BackHair: false }, order: [] },
+  });
+  assert.equal(hidden.layerOrder.includes('BackHair'), false);
+  assert.ok(hidden.layerOrder.includes('Face'));
 
-  // 順序変更: face を先頭へ
-  const reordered = buildPsd({ layerDir, output, reportFile, contract: loadLayerMap(), edits: { visibility: {}, order: ['face', 'back hair', 'topwear', 'neck', 'eyewhite', 'irides', 'mouth_close', 'front hair'] } });
-  assert.equal(reordered.layerOrder[0], 'face');
-  assert.ok(reordered.layerOrder.indexOf('back hair') < reordered.layerOrder.indexOf('front hair'));
+  // 順序変更: Face を先頭へ
+  const reordered = buildPsd({
+    layerDir,
+    output,
+    reportFile,
+    contract: loadLayerContract(),
+    edits: { visibility: {}, order: ['Face', 'BackHair', 'Neck', 'Mouth', 'FrontHair'] },
+  });
+  assert.equal(reordered.layerOrder[0], 'Face');
+  assert.ok(reordered.layerOrder.indexOf('BackHair') < reordered.layerOrder.indexOf('FrontHair'));
 });
 
-test('runQa is contract-driven (anime25 vs live2d)', () => {
-  const root = tempRoot('qa-contract');
-  const layerDir = path.join(root, 'layers');
-  fs.mkdirSync(layerDir, { recursive: true });
-  for (const name of ['back hair.png', 'topwear.png', 'neck.png', 'face.png', 'eyewhite.png', 'irides.png', 'mouth.png', 'mouth_open.png', 'eye_close.png', 'front hair.png']) {
-    makePng(layerDir, name);
-  }
+test('runQa validates live2d structure and flags an empty mouth layer', () => {
+  const root = tempRoot('qa-live2d');
+  const layerDir = live2dLayerDir(path.join(root, 'layers'));
   const output = path.join(root, 'out.psd');
   const buildReportFile = path.join(root, 'build.json');
   const qaReportFile = path.join(root, 'qa.json');
 
-  const animeBuild = buildPsd({ layerDir, output, reportFile: buildReportFile, contract: loadLayerMap() });
-  const animeQa = runQa({ psdFile: output, layerDir, buildReportFile, reportFile: qaReportFile, contract: loadLayerMap() });
-  assert.equal(animeQa.contract, 'anime25');
-  assert.ok('armsBehindTopwear' in animeQa.checks);
-  assert.equal(animeQa.registration !== null, true);
+  const contract = loadLayerContract();
+  const build = buildPsd({ layerDir, output, reportFile: buildReportFile, contract });
+  const qa = runQa({ psdFile: output, layerDir, buildReportFile, reportFile: qaReportFile, contract });
+  assert.equal(qa.contract, 'live2d');
+  assert.ok('bodyBehindFace' in qa.checks);
+  assert.equal(qa.checks.bodyBehindFace, true);
+  assert.equal(qa.checks.facePartsInFront, true);
+  assert.equal(qa.checks.frontHairInFront, true);
+  assert.equal(qa.productionReady, true);
+  assert.equal(build.productionReady, undefined, 'build report no longer carries an expression-based productionReady');
 
-  const liveBuild = buildPsd({ layerDir, output, reportFile: buildReportFile, contract: loadLayerContract() });
-  const liveQa = runQa({ psdFile: output, layerDir, buildReportFile, reportFile: qaReportFile, contract: loadLayerContract() });
-  assert.equal(liveQa.contract, 'live2d');
-  assert.ok('bodyBehindFace' in liveQa.checks);
-  assert.equal(liveQa.registration, null);
-  assert.ok(liveBuild.layerOrder.includes('Mouth'));
+  // See-through が mouth.png を空で生成したケース → productionReady=false + requiredIssues
+  const emptyDir = live2dLayerDir(path.join(root, 'empty'), false);
+  const emptyOutput = path.join(root, 'empty.psd');
+  const emptyBuildFile = path.join(root, 'empty-build.json');
+  buildPsd({ layerDir: emptyDir, output: emptyOutput, reportFile: emptyBuildFile, contract });
+  const emptyQa = runQa({
+    psdFile: emptyOutput,
+    layerDir: emptyDir,
+    buildReportFile: emptyBuildFile,
+    reportFile: path.join(root, 'empty-qa.json'),
+    contract,
+  });
+  assert.equal(emptyQa.checks.requiredLayers, false);
+  assert.equal(emptyQa.productionReady, false);
+  const mouthIssue = emptyQa.requiredIssues.find((issue) => issue.target === 'Mouth');
+  assert.equal(mouthIssue?.issue, 'empty');
+  assert.equal(mouthIssue?.source, 'mouth.png');
 });

@@ -6,7 +6,8 @@ import { spawnSync } from 'node:child_process';
 import { defineConfig } from 'vite';
 import { buildPsd, applyPoseOverrides, resolveLimbEffective, resolvePoseContract } from '../src/psd.mjs';
 import { normalizeJointEdits } from '../src/poseJoints.mjs';
-import { loadLayerContract, loadLayerMap, writeJson } from '../src/utils.mjs';
+import { runQa } from '../src/qa.mjs';
+import { loadLayerContract, writeJson } from '../src/utils.mjs';
 import { localEnvironment } from '../src/local.mjs';
 
 // 生成済み PSD の一覧・取得と、レイヤー編集の書き込み API を提供する Vite プラグイン。
@@ -122,9 +123,9 @@ function writeLayerEdits(jobRoot, edits) {
   writeJson(path.join(jobRoot, 'processed', 'layer-edits.json'), edits);
 }
 
-function resolveContract(jobRoot) {
-  const manifest = readJson(path.join(jobRoot, 'job.json'));
-  return manifest?.result?.contract === 'live2d' ? loadLayerContract() : loadLayerMap();
+function resolveContract() {
+  // Live2D 契約に一本化した（Anime2.5 契約は削除済み）。
+  return loadLayerContract();
 }
 
 function sourceCandidates(entry) {
@@ -132,8 +133,7 @@ function sourceCandidates(entry) {
 }
 
 function listLayers(jobRoot) {
-  const manifest = readJson(path.join(jobRoot, 'job.json')) ?? {};
-  const contract = resolveContract(jobRoot);
+  const contract = resolveContract();
   const edits = readLayerEdits(jobRoot);
   const layerDir = path.join(jobRoot, 'processed', 'layers');
   // QA が記録した必須レイヤーの不足理由（missing / empty）を UI に渡す。
@@ -159,7 +159,7 @@ function listLayers(jobRoot) {
   }
   return {
     schemaVersion: 1,
-    contractName: manifest?.result?.contract ?? 'anime25',
+    contractName: 'live2d',
     required: [...new Set(contract.layers.filter((entry) => entry.required).map((entry) => entry.target))],
     requiredIssues,
     layers,
@@ -167,9 +167,7 @@ function listLayers(jobRoot) {
 }
 
 function rebuildPsd(jobRoot, jobId) {
-  const jobManifest = readJson(path.join(jobRoot, 'job.json')) ?? {};
-  const isLive2d = jobManifest?.result?.contract === 'live2d';
-  const baseContract = resolveContract(jobRoot);
+  const baseContract = resolveContract();
   const edits = readLayerEdits(jobRoot);
   const layerDir = path.join(jobRoot, 'processed', 'layers');
   const output = path.join(jobRoot, 'output', `${jobId}.psd`);
@@ -178,17 +176,23 @@ function rebuildPsd(jobRoot, jobId) {
   // subdivided layers exactly like the CLI finalize path (shared logic).
   let contract = baseContract;
   const rigManifest = readJson(path.join(jobRoot, 'processed', 'pose', 'rig-manifest.json'));
-  if (isLive2d && rigManifest) {
+  if (rigManifest) {
     const overrides = readJson(path.join(jobRoot, 'processed', 'pose', 'pose-overrides.json')) ?? {};
     contract = resolvePoseContract(baseContract, rigManifest, overrides);
   }
   const build = buildPsd({ layerDir, output, reportFile, contract, edits });
+  // rebuild 後も CLI finalize/repair と同じ runQa を通し、構造 + 必須
+  // （mouth empty 含む）を productionReady に反映する。buildPsd 単体の
+  // レポートは productionReady を持たないため、qa-report.json も更新して
+  // UI の必須表示と一致させる。
+  const qaReportFile = path.join(jobRoot, 'reports', 'qa-report.json');
+  const qa = runQa({ psdFile: output, layerDir, buildReportFile: reportFile, reportFile: qaReportFile, contract });
   return {
     psd: output,
     bytes: fs.statSync(output).size,
     sha256: crypto.createHash('sha256').update(fs.readFileSync(output)).digest('hex'),
     layerOrder: build.layerOrder,
-    productionReady: build.productionReady,
+    productionReady: qa.productionReady,
   };
 }
 
@@ -303,7 +307,7 @@ function layersEditorMiddleware(request, response, next) {
     const jobManifest = readJson(path.join(jobRoot, 'job.json')) ?? {};
     if (rig && jobManifest?.result?.contract === 'live2d') {
       const layerDir = path.join(jobRoot, 'processed', 'layers');
-      const resolved = resolvePoseContract(resolveContract(jobRoot), rig, overrides);
+      const resolved = resolvePoseContract(resolveContract(), rig, overrides);
       effective = resolveLimbEffective(resolved, layerDir);
     }
     sendJson(response, {
@@ -427,7 +431,7 @@ function layersEditorMiddleware(request, response, next) {
     void readRequestBody(request).then((body) => {
       try {
         if (!body || !Array.isArray(body.order)) throw new Error('Expected { order: string[] }');
-        const contract = resolveContract(jobRoot);
+        const contract = resolveContract();
         const known = new Set(contract.layers.map((entry) => entry.target));
         if (!body.order.every((target) => known.has(target))) throw new Error('Order contains an unknown target layer');
         const edits = readLayerEdits(jobRoot);
