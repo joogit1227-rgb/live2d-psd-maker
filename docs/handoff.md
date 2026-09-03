@@ -1,7 +1,7 @@
-# Handoff: 開発引き継ぎ資料
+﻿# Handoff: 開発引き継ぎ資料
 
 新しい AI セッションがこのファイルだけで現在地を理解できるようにするための引き継ぎ資料。
-（最終更新: 2026-09-02）
+（最終更新: 2026-09-02 夜）
 
 ## このプロジェクトの目的
 
@@ -100,6 +100,33 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 - 推論は長い GPU タスク（約30分）。開始前にアナウンスし、途中停止条件（入力ハッシュ不一致・環境問題・PSD欠落）で報告
 - 日本語 UI 文言は「初見で分かる平易な日本語」、内部用語（job/WebGL/parameter/manifest 等）を画面に露出しない
 
+## 実験ノート（2026-09-02 夜・追記）
+
+### GUI/CLI 切り分け実験（結論）
+- CLI 直実行・GUI（debug exe 直接起動）は完走（nvlddmkm Event 153 なし）
+- wdio/tauri-driver（テストハーネス）経由の長時間推論でのみクラッシュ（Event 153 + forrtl window-CLOSE）。原因は E2E ハーネスのセッションタイムアウトによる console/window ライフサイクル干渉と判断
+- WebView2 の GPU 使用は最大 32MB（無視できる）→ WebView2 競合説は否定
+- E2E（wdio）で実推論（30分 GPU）を流す設計は不向き。ロードマップ方針（--from-layers / fixture 代替）が妥当
+
+### ポーズ分割プロトタイプ（新規・実験・git 管理外）
+- 目的: See-through の handwear/legwear/footwear（1枚レイヤー）をポーズ推定の関節位置で分割し、UpperArm/Forearm/Hand・Thigh/LowerLeg/Foot の分割候補（candidate）を生成
+- 実装（実験用）: .still2rig-psd/pose-prototype/segment_layers.py
+  - --job-id <ID> で任意ジョブの processed/layers を入力（汎用化済み）
+  - --overlap-px（既定 40px）・--conf-threshold（既定 0.5）を変更可
+  - 関節は座標取得のみに使用。分割はレイヤーのアルファマスクと関節ポリラインの重ね合わせ（overlap で candidate 同士を重複）
+- モデル: .still2rig-psd/models/dw-ll_ucoco_384.onnx（DWPose-l / Apache-2.0、HF yzd-v/DWPose、revision 1a7144101628d69ee7a3768d1ee3a094070dc388）
+  - 133kp（COCO-WholeBody）。先頭17点が COCO body（肩・肘・手首・股・膝・足首を含む）
+- 入力の注意: レイヤー座標系（1280x1280）に合わせ、processed/layers/src_img.png を関節検出に使用（input/source.png は 2046x3074 で座標が合わない）
+- 結果:
+  - convert-1788359564296（GUI 直接完走ジョブ）: candidate 12種生成・分割漏れ 0%（pose-debug.png + candidates/*.png）
+  - local-gpu / local-equiv（別画像）: 肘・手首が low_confidence（0.32〜0.37）で分割スキップ（安全側に動作・元レイヤー保持）
+- 左右規約: candidate の L/R は画像左右（従来 -l/-r と同じ）。COCO は人物視点（鏡像）のため画像左の腕/脚 = COCO r_* 関節。レイヤー重心と関節の対応を実測検証して決定（推測固定ではない）
+- 既存パイプライン（See-through → inspect_layers → buildPsd → QA）は未変更
+
+### 明日の再開ポイント（ポーズ分割の続き）
+1. （候補A）configs/layer-contract.json に UpperArm/Forearm/Hand・Thigh/LowerLeg/Foot・SideHair を追加し finalize へ統合（中規模・数時間）
+2. （候補B）別の新規画像（新ジョブ）で当たり外れを評価してから統合判断（評価にはその画像の See-through 実行 約30分・GPU が必要）
+3. 注意: WebUI での candidate 採用は重い（数日）ので後回し推奨。まず CLI / PSD 契約で完結させる
 ---
 
-NEXT ACTION: STEP 1 - コード整理・必要箇所のみ日本語コメント
+NEXT ACTION: ポーズ分割の続き（候補A: layer-contract.json へ UpperArm/Forearm/Hand・Thigh/LowerLeg/Foot を追加して finalize 統合 / 候補B: 別画像での当たり外れ評価）
