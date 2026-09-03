@@ -17,6 +17,7 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 - ポーズ分割（DWPose + connected-components、`scripts/pose_split.py`）による腕/脚/足の細分化候補生成と PSD 統合
 - WebUI でのポーズ分割レビュー（品質状態表示・**ArmL/ArmR/LegL/LegR の「細分化/粗い」切替**・`pose-overrides.json` による永続化）
 - WebUI での candidate プレビュー（粗い Arm/脚・UpperArm / Forearm / Hand / Thigh / LowerLeg / Foot のサムネイル・クリック拡大・effective による active 表示）
+- WebUI での**関節位置編集と candidate 再生成**（肩/肘/手首/腰/膝/足首をドラッグ or 数値で調整 → `joint-edits.json` 保存 → pose_split 再実行で分割更新）
 - 口・閉じ目修復（`repair --expressions` / `--layer-overrides`）
 - WebUI レイヤー編集（表示/非表示・順序・単独表示・必須チェック・元画像比較・PSD再生成）
 - QA ゲート（`productionReady` は構造+表情登録の自動判定）
@@ -270,4 +271,31 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 
 ---
 
-NEXT ACTION: 次 Phase は (2) 関節編集・画像編集（candidate preview を利用した DWPose 関節位置の手動調整と candidate 再生成）→ (3) Rig Assistant 連携用の出力仕様完成 → (4) mouth 空問題の See-through 側改善。新規画像による GPU 回帰テストは当面行わない。
+## 関節編集と candidate 再生成（Phase 2 完了 2026-09-03）
+
+### 実装（feat: add joint position editing with candidate regeneration）
+- 関節編集 UI（WebUI ポーズパネル内）: 左腕/右腕/左脚/右脚のグループを切り替え、元画像（src_img）+ 対象レイヤー（handwear/legwear）上で
+  肩・肘・手首・腰・膝・足首（COCO l_*/r_*・全12関節）を**ドラッグまたは数値入力**で調整できる
+  - 調整済みの関節はオレンジ表示 + リストに「調整済み」表記
+  - 画像は processed/layers の src_img.png + handwear/legwear.png を layer-image API で取得
+- 保存 API `POST /pose/joints` → **`processed/pose/joint-edits.json`** へ差分保存（元位置へ戻すと自動で除去）
+- 再生成 API `POST /pose/regenerate` → `pose_split.py --joints-file joint-edits.json` を再実行し、
+  accepted candidate を processed/layers へコピーして PSD を再ビルド（最終化と同じ反映経路）
+- `pose_split.py` に `--joints-file` を追加: 検出関節へ手動座標を上書きし、編集関節は confidence=1.0（手動確定）扱い
+- `cli.mjs` assembleArtifacts（finalize / repair）も joint-edits.json があれば自動で `--joints-file` として渡す
+  = 保存済み編集は以後の pose_split 再実行に再利用される
+- `GET /pose` が `jointEdits` を返し、フロントは landmarks + jointEdits をマージして表示（保存直後でも編集位置を確認できる）
+
+### 検証
+- armbent で r_elbow を 529→500 に調整 → 保存 → 再生成:
+  pose-landmarks の r_elbow が (500, 471.1) conf=1 に、rig-manifest の UpperArm_R/Forearm_R pixels が再分割されることを確認
+  （検証後ジョブは復元済み・PSD ハッシュが元値 7dadbff0... と一致）
+- `npm test` 24/24 pass / `webui tsc --noEmit` exit 0
+
+### 制約
+- 再生成は See-through venv（see-venv）の python で pose_split.py を実行（CPU DWPose 約2秒 + 画像処理）
+- joint-edits は pose_split 再実行（regenerate / finalize / repair）でのみ分割へ反映。WebUI rebuild 単体では反映しない（更新済み rig-manifest を参照）
+
+---
+
+NEXT ACTION: 次 Phase は (3) Rig Assistant 連携用の出力仕様完成（PSD / rig-manifest.json / pose-landmarks.json / parent / characterSide / 手動修正済み関節情報を、別プロジェクトから安定して読み取れる出力仕様として整備）→ (4) mouth 空問題の See-through 側改善。新規画像による GPU 回帰テストは当面行わない。
