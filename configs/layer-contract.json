@@ -4,6 +4,8 @@
   "layers": [
     { "target": "BackHair", "sources": ["back hair.png"], "required": false },
     { "target": "Bottomwear", "sources": ["bottomwear.png"], "required": false },
+    { "target": "LegL", "sources": ["legwear-l.png", "legwear.png"], "required": false },
+    { "target": "LegR", "sources": ["legwear-r.png", "legwear.png"], "required": false },
     { "target": "ArmL", "sources": ["handwear-l.png", "handwear.png"], "required": false },
     { "target": "ArmR", "sources": ["handwear-r.png", "handwear.png"], "required": false },
     { "target": "Topwear", "sources": ["topwear.png"], "required": false },

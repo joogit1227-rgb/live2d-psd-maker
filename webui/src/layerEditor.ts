@@ -30,6 +30,9 @@ interface RebuildResult {
 
 type PoseQuality = 'accepted' | 'low-confidence' | 'ambiguous' | 'unavailable';
 type ArmChoice = 'coarse' | 'subdivided';
+// Arm / Leg 共通の肢。WebUI は resolveLimbEffective の結果を使って
+// ArmL/ArmR/LegL/LegR を同じ切替 UI で扱う。
+type LimbKey = 'ArmL' | 'ArmR' | 'LegL' | 'LegR';
 
 interface PoseCandidate {
   target: string;
@@ -46,12 +49,12 @@ interface ArmEffective {
   source: string | null;
 }
 
-type ArmEffectiveMap = Partial<Record<'ArmL' | 'ArmR', ArmEffective>>;
+type ArmEffectiveMap = Partial<Record<LimbKey, ArmEffective>>;
 
 interface PoseData {
   rig: { candidates?: PoseCandidate[] } | null;
   landmarks: unknown;
-  overrides: Partial<Record<'ArmL' | 'ArmR', ArmChoice>>;
+  overrides: Partial<Record<LimbKey, ArmChoice>>;
   effective: ArmEffectiveMap;
 }
 
@@ -205,7 +208,7 @@ export function initLayerEditor(): void {
       return;
     }
     const hint = document.createElement('p');
-    hint.textContent = '腕は「細分化を使う」と「元の Arm を使う」を切り替えられます。脚は表示のみです。';
+    hint.textContent = '腕と脚は、細分化レイヤーと元の1枚レイヤーを切り替えられます。';
     poseBody.append(hint);
 
     for (const side of ['L', 'R'] as const) {
@@ -301,51 +304,120 @@ export function initLayerEditor(): void {
       poseBody.append(row);
     }
 
-    const legParts = ['Thigh', 'LowerLeg', 'Foot'] as const;
-    const legSideHas = (side: 'L' | 'R') => legParts.some((part) => candidateByPart(side, rig)(part));
-    const hasLegs = legSideHas('L') || legSideHas('R');
-    if (hasLegs) {
-      const legs = document.createElement('div');
-      legs.className = 'pose-legs';
-      const title = document.createElement('span');
-      title.className = 'pose-legs-title';
-      title.textContent = '脚・足（表示のみ・切り替えは将来対応）';
-      legs.append(title);
-      const legStatusNote = document.createElement('span');
-      legStatusNote.className = 'pose-arm-note';
-      legs.append(legStatusNote);
-      for (const side of ['L', 'R'] as const) {
-        for (const part of legParts) {
-          const c = candidateByPart(side, rig)(part);
-          const label = `${part}_${side}`;
-          if (c?.quality === 'accepted') {
-            // 脚は切替が無く accepted なら必ず PSD に入る → active。
-            legs.append(makeThumb(`${c.target}.png`, label, true));
-          } else if (c?.quality === 'unavailable' && part === 'Foot') {
-            // footwear が空 → 靴なし（素足の可能性）。欠落ではなく意図的な状態。
-            const note = document.createElement('figure');
-            note.className = 'pose-thumb pose-thumb-empty';
-            const fig = document.createElement('figcaption');
-            fig.textContent = `${label}: 靴なし（素足の可能性）`;
-            note.append(fig);
-            legs.append(note);
-          } else if (c?.quality === 'low-confidence') {
-            const note = document.createElement('figure');
-            note.className = 'pose-thumb pose-thumb-empty';
-            const fig = document.createElement('figcaption');
-            fig.textContent = `${label}: 低信頼`;
-            note.append(fig);
-            legs.append(note);
-          } else if (c) {
-            legs.append(makeNoImage(`${label}（${POSE_QUALITY_LABEL[c.quality]}）`));
-          }
+    // 脚も Arm と同じ思想の切替 UI。Arm は上腕/前腕/手の3つ accepted が必要だが、
+    // 脚は「太もも+すね」が accepted なら細分化を利用できる（足は靴が無い場合も
+    // あるため任意）。細分化できない側は粗い脚（legwear 由来の LegL/LegR）を使う。
+    for (const side of ['L', 'R'] as const) {
+      const leg = `Leg${side}` as const;
+      const byPart = candidateByPart(side, rig);
+      const partDefs: Array<{ part: string; label: string; c: PoseCandidate | undefined }> = [
+        { part: 'Thigh', label: '太もも', c: byPart('Thigh') },
+        { part: 'LowerLeg', label: 'すね', c: byPart('LowerLeg') },
+        { part: 'Foot', label: '足', c: byPart('Foot') },
+      ];
+      if (!partDefs.some((d) => d.c)) continue;
+      const subdividedAvailable =
+        byPart('Thigh')?.quality === 'accepted' && byPart('LowerLeg')?.quality === 'accepted';
+      const override = poseOverrides[leg];
+
+      const row = document.createElement('div');
+      row.className = 'pose-arm-row';
+      const head = document.createElement('div');
+      head.className = 'pose-arm-head';
+      const name = document.createElement('span');
+      name.className = 'pose-arm-name';
+      name.textContent = `Leg${side}（キャラクター本人の${side === 'L' ? '左' : '右'}脚）`;
+      head.append(name);
+      const autoBadge = document.createElement('span');
+      autoBadge.className = 'pose-badge auto';
+      const effectiveSubdivided = subdividedAvailable && override !== 'coarse';
+      autoBadge.textContent = override === 'coarse'
+        ? '手動: 粗い脚'
+        : override === 'subdivided'
+          ? '手動: 細分化'
+          : effectiveSubdivided ? '自動: 細分化' : '自動: 粗い脚';
+      head.append(autoBadge);
+      row.append(head);
+
+      for (const { label, c } of partDefs) {
+        const badge = document.createElement('span');
+        badge.className = `pose-badge ${c?.quality ?? 'unavailable'}`;
+        badge.textContent = `${label}: ${c ? POSE_QUALITY_LABEL[c.quality] : '候補なし'}`;
+        row.append(badge);
+      }
+
+      // candidate プレビュー（閲覧専用）。active はサーバーが返す effective。
+      const thumbs = document.createElement('div');
+      thumbs.className = 'pose-thumbs';
+      const eff = data.effective?.[leg];
+      const isCoarse = eff?.state === 'coarse';
+      if (eff?.source) {
+        const wholeLeg = eff.source === 'legwear.png';
+        thumbs.append(makeThumb(eff.source, wholeLeg ? '元脚全体' : `${leg} 元画像`, isCoarse));
+      }
+      for (const { label, c } of partDefs) {
+        if (c && c.quality === 'accepted') {
+          thumbs.append(makeThumb(`${c.target}.png`, label, eff?.state === 'subdivided'));
+        } else if (c?.quality === 'unavailable' && label === '足') {
+          // footwear が空 → 靴なし（素足の可能性）。欠落ではなく意図的な状態。
+          const note = document.createElement('figure');
+          note.className = 'pose-thumb pose-thumb-empty';
+          const fig = document.createElement('figcaption');
+          fig.textContent = `${label}: 靴なし（素足の可能性）`;
+          note.append(fig);
+          thumbs.append(note);
+        } else if (c?.quality === 'low-confidence') {
+          const note = document.createElement('figure');
+          note.className = 'pose-thumb pose-thumb-empty';
+          const fig = document.createElement('figcaption');
+          fig.textContent = `${label}: 低信頼`;
+          note.append(fig);
+          thumbs.append(note);
+        } else {
+          thumbs.append(makeNoImage(label));
         }
       }
-      poseBody.append(legs);
+      row.append(thumbs);
+
+      const choice = document.createElement('div');
+      choice.className = 'pose-choice';
+      const mkRadio = (value: ArmChoice, text: string) => {
+        const lab = document.createElement('label');
+        const input = document.createElement('input');
+        input.type = 'radio';
+        input.name = `pose-leg-${side}`;
+        input.value = value;
+        if (value === 'subdivided' && !subdividedAvailable) input.disabled = true;
+        input.checked = override === value;
+        input.addEventListener('change', () => {
+          if (input.checked) void setArmChoice(leg, value);
+        });
+        const span = document.createElement('span');
+        span.textContent = text;
+        lab.append(input, span);
+        choice.append(lab);
+      };
+      mkRadio('subdivided', '細分化を使う');
+      mkRadio('coarse', '粗い脚を使う');
+      const autoButton = document.createElement('button');
+      autoButton.type = 'button';
+      autoButton.textContent = '自動に戻す';
+      autoButton.disabled = override === undefined;
+      autoButton.addEventListener('click', () => void setArmChoice(leg, null));
+      choice.append(autoButton);
+      row.append(choice);
+
+      if (!subdividedAvailable) {
+        const note = document.createElement('div');
+        note.className = 'pose-arm-note';
+        note.textContent = '太ももとすねの細分化候補が揃っていないため「細分化を使う」は選べません。粗い脚（元画像）を維持します。';
+        row.append(note);
+      }
+      poseBody.append(row);
     }
   }
 
-  async function setArmChoice(arm: 'ArmL' | 'ArmR', value: ArmChoice | null): Promise<void> {
+  async function setArmChoice(arm: LimbKey, value: ArmChoice | null): Promise<void> {
     if (!currentJob) return;
     const body: Record<string, ArmChoice | null> = { ...poseOverrides };
     if (value === null) delete body[arm];
@@ -362,7 +434,7 @@ export function initLayerEditor(): void {
       poseOverrides = result.overrides;
       if (result.refused.length > 0) {
         const p = document.createElement('p');
-        p.textContent = `選択を反映できませんでした: ${result.refused.join(', ')}（細分化候補が揃っていないため粗い Arm を維持します）`;
+        p.textContent = `選択を反映できませんでした: ${result.refused.join(', ')}（細分化候補が揃っていないため元のレイヤーを維持します）`;
         poseBody.append(p);
       }
       await loadPose(currentJob);

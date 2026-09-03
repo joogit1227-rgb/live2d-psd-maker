@@ -157,21 +157,17 @@ export function expandPoseContract(baseContract, rigManifest) {
       layers.push({ ...entry });
       continue;
     }
-    if (entry.target === 'Bottomwear') {
-      layers.push({ ...entry });
-      // 脚の細分化（Thigh/LowerLeg/Foot）。
-      // 将来の「粗い脚 fallback」: 現在の Live2D layer-contract には粗い脚
-      // レイヤー（legwear.png 単体の target）が無いため、accepted でない side は
-      // 「脚なし」になる。layer-contract に粗い脚 target（例: LegL/LegR =
-      // ['legwear.png']）を追加した場合は、この分岐で「細分化不採用 → 粗い脚を
-      // 残す」ように展開する（sources の 'legwear.png' フォールバックを流用可）。
-      for (const side of ['L', 'R']) {
-        if (!sideAccepted(side, ['Thigh', 'LowerLeg'])) continue;
+    if (entry.target === 'LegL' || entry.target === 'LegR') {
+      // 脚も Arm と同じ思想。Thigh + LowerLeg が accepted なら細分化へ置換し
+      // （Foot は accepted のときだけ追加）、そうでなければ粗い LegL/LegR
+      // （legwear.png = 粗い脚 fallback）を残す。
+      const side = entry.target === 'LegL' ? 'L' : 'R';
+      if (sideAccepted(side, ['Thigh', 'LowerLeg'])) {
         for (const part of ['Thigh', 'LowerLeg']) {
           layers.push({
             target: `${part}_${side}`,
             sources: [`${part}_${side}.png`, 'legwear.png'],
-            required: false,
+            required: entry.required,
           });
         }
         if (byTarget.get(`Foot_${side}`)?.quality === 'accepted') {
@@ -181,7 +177,9 @@ export function expandPoseContract(baseContract, rigManifest) {
             required: false,
           });
         }
+        continue;
       }
+      layers.push({ ...entry });
       continue;
     }
     layers.push({ ...entry });
@@ -190,6 +188,8 @@ export function expandPoseContract(baseContract, rigManifest) {
 }
 
 const ARM_PARTS = ['UpperArm', 'Forearm', 'Hand'];
+// 脚の細分化コア部位（Foot は靴が無い etc. で optional）。粗い脚は LegL/LegR。
+const LEG_PARTS = ['Thigh', 'LowerLeg'];
 
 /**
  * Apply user overrides to a copy of the rig manifest quality.
@@ -207,6 +207,7 @@ export function applyPoseOverrides(rigManifest, overrides = {}) {
   const candidates = (rigManifest.candidates || []).map((c) => ({ ...c }));
   const byTarget = new Map(candidates.map((c) => [c.target, c]));
   const refused = [];
+  // Arm overrides: subdivided は UpperArm/Forearm/Hand の3つ accepted が必要。
   for (const side of ['L', 'R']) {
     const arm = overrides[`Arm${side}`];
     if (!arm) continue;
@@ -220,6 +221,22 @@ export function applyPoseOverrides(rigManifest, overrides = {}) {
         (part) => byTarget.get(`${part}_${side}`)?.quality === 'accepted',
       );
       if (!allAccepted) refused.push(`Arm${side}`);
+    }
+  }
+  // Leg overrides: subdivided は Thigh+LowerLeg の2つ accepted で可（Foot は任意）。
+  for (const side of ['L', 'R']) {
+    const leg = overrides[`Leg${side}`];
+    if (!leg) continue;
+    if (leg === 'coarse') {
+      for (const part of [...LEG_PARTS, 'Foot']) {
+        const c = byTarget.get(`${part}_${side}`);
+        if (c && c.quality === 'accepted') c.quality = 'ambiguous';
+      }
+    } else if (leg === 'subdivided') {
+      const coreAccepted = LEG_PARTS.every(
+        (part) => byTarget.get(`${part}_${side}`)?.quality === 'accepted',
+      );
+      if (!coreAccepted) refused.push(`Leg${side}`);
     }
   }
   return { manifest: { ...rigManifest, candidates }, refused };
@@ -245,7 +262,7 @@ export function sourceNamesOf(entry) {
 
 /**
  * First source file name that actually exists under layerDir. Shared by
- * buildPsd (PSD assembly) and resolveArmEffective (WebUI preview) so the
+ * buildPsd (PSD assembly) and resolveLimbEffective (WebUI preview) so the
  * "which source is really used" answer never drifts between the two.
  */
 export function firstExistingSource(entry, layerDir) {
@@ -255,32 +272,44 @@ export function firstExistingSource(entry, layerDir) {
   return null;
 }
 
-/**
- * Effective arm state derived from a RESOLVED contract (output of
- * resolvePoseContract). Used by the WebUI to highlight the active candidate
- * set without re-implementing the coarse/subdivided decision in the frontend.
- *
- * Returns { ArmL: { state: 'coarse'|'subdivided', source }, ArmR: ... }
- *  - state 'coarse': the coarse ArmL/ArmR entry is used; `source` is the
- *    actual PNG (handwear-l.png / handwear-r.png when present, otherwise
- *    handwear.png = "whole original arm").
- *  - state 'subdivided': UpperArm/Forearm/Hand candidates are used; source null.
- */
-export function resolveArmEffective(resolvedContract, layerDir) {
+/** 1 limb 種（Arm or Leg）の effective を、解決済み contract から求める共通処理。 */
+function limbEffective(limbRoot, partRoot, fallbackSource, resolvedContract, layerDir) {
   const layers = resolvedContract.layers || [];
   const effective = {};
   for (const side of ['L', 'R']) {
-    const arm = `Arm${side}`;
-    const coarseEntry = layers.find((entry) => entry.target === arm);
+    const limb = `${limbRoot}${side}`;
+    const coarseEntry = layers.find((entry) => entry.target === limb);
     if (coarseEntry) {
-      effective[arm] = { state: 'coarse', source: firstExistingSource(coarseEntry, layerDir) };
-    } else if (layers.some((entry) => entry.target === `UpperArm_${side}`)) {
-      effective[arm] = { state: 'subdivided', source: null };
+      effective[limb] = { state: 'coarse', source: firstExistingSource(coarseEntry, layerDir) };
+    } else if (layers.some((entry) => entry.target === `${partRoot}_${side}`)) {
+      effective[limb] = { state: 'subdivided', source: null };
     } else {
-      effective[arm] = { state: 'coarse', source: firstExistingSource({ sources: ['handwear.png'] }, layerDir) };
+      effective[limb] = { state: 'coarse', source: firstExistingSource({ sources: [fallbackSource] }, layerDir) };
     }
   }
   return effective;
+}
+
+/**
+ * Effective limb state derived from a RESOLVED contract (output of
+ * resolvePoseContract). Used by the WebUI to highlight the active candidate
+ * set without re-implementing the coarse/subdivided decision in the frontend.
+ *
+ * Returns { ArmL, ArmR, LegL, LegR } where each is
+ *   { state: 'coarse'|'subdivided', source } (source = actual PNG used when
+ *   coarse, e.g. handwear-l.png / legwear.png / "whole original leg").
+ */
+export function resolveLimbEffective(resolvedContract, layerDir) {
+  return {
+    ...limbEffective('Arm', 'UpperArm', 'handwear.png', resolvedContract, layerDir),
+    ...limbEffective('Leg', 'Thigh', 'legwear.png', resolvedContract, layerDir),
+  };
+}
+
+// 旧名の互換エイリアス（Arm のみ。将来削除予定）。
+export function resolveArmEffective(resolvedContract, layerDir) {
+  const { ArmL, ArmR } = resolveLimbEffective(resolvedContract, layerDir);
+  return { ArmL, ArmR };
 }
 
 export function buildPsd({ layerDir, output, reportFile, previewPlaceholders = false, contract = loadLayerMap(), edits = null }) {

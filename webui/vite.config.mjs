@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { defineConfig } from 'vite';
-import { buildPsd, applyPoseOverrides, resolveArmEffective, resolvePoseContract } from '../src/psd.mjs';
+import { buildPsd, applyPoseOverrides, resolveLimbEffective, resolvePoseContract } from '../src/psd.mjs';
 import { loadLayerContract, loadLayerMap, writeJson } from '../src/utils.mjs';
 
 // 生成済み PSD の一覧・取得と、レイヤー編集の書き込み API を提供する Vite プラグイン。
@@ -247,14 +247,14 @@ function layersEditorMiddleware(request, response, next) {
     const poseRoot = path.join(jobRoot, 'processed', 'pose');
     const rig = readJson(path.join(poseRoot, 'rig-manifest.json'));
     const overrides = readJson(path.join(poseRoot, 'pose-overrides.json')) ?? {};
-    // effective（解決済みの Arm 採用状態）は finalize / rebuild と同じ
-    // resolvePoseContract + resolveArmEffective から算出し、フロントで再実装しない。
+    // effective（解決済みの Arm/Leg 採用状態）は finalize / rebuild と同じ
+    // resolvePoseContract + resolveLimbEffective から算出し、フロントで再実装しない。
     let effective = {};
     const jobManifest = readJson(path.join(jobRoot, 'job.json')) ?? {};
     if (rig && jobManifest?.result?.contract === 'live2d') {
       const layerDir = path.join(jobRoot, 'processed', 'layers');
       const resolved = resolvePoseContract(resolveContract(jobRoot), rig, overrides);
-      effective = resolveArmEffective(resolved, layerDir);
+      effective = resolveLimbEffective(resolved, layerDir);
     }
     sendJson(response, {
       rig,
@@ -287,24 +287,25 @@ function layersEditorMiddleware(request, response, next) {
   if (request.method === 'POST' && resource === 'pose/choice') {
     void readRequestBody(request).then((body) => {
       try {
-        if (!body || typeof body !== 'object') throw new Error('Expected { ArmL?, ArmR? }');
+        if (!body || typeof body !== 'object') throw new Error('Expected { ArmL?, ArmR?, LegL?, LegR? }');
         const overrides = {};
-        for (const side of ['L', 'R']) {
-          const value = body[`Arm${side}`];
+        for (const limb of ['ArmL', 'ArmR', 'LegL', 'LegR']) {
+          const value = body[limb];
           if (value === undefined || value === null) continue;
           if (value !== 'coarse' && value !== 'subdivided') {
-            throw new Error(`Arm${side} must be "coarse" or "subdivided"`);
+            throw new Error(`${limb} must be "coarse" or "subdivided"`);
           }
-          overrides[`Arm${side}`] = value;
+          overrides[limb] = value;
         }
-        // Server-side validation: "subdivided" is only accepted when all three
-        // candidates of that side are accepted in the rig manifest.
+        // Server-side validation: "subdivided" is only accepted when the core
+        // candidates of that limb are accepted in the rig manifest
+        // (Arm: UpperArm/Forearm/Hand 全て / Leg: Thigh+LowerLeg の2つ).
         const rig = readJson(path.join(jobRoot, 'processed', 'pose', 'rig-manifest.json'));
         let refused = [];
         if (rig) {
           const result = applyPoseOverrides(rig, overrides);
           refused = result.refused;
-          for (const side of refused) delete overrides[side];
+          for (const limb of refused) delete overrides[limb];
         }
         const poseRoot = path.join(jobRoot, 'processed', 'pose');
         fs.mkdirSync(poseRoot, { recursive: true });
