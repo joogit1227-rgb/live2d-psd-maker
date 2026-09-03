@@ -19,7 +19,7 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 - WebUI での candidate プレビュー（粗い Arm/脚・UpperArm / Forearm / Hand / Thigh / LowerLeg / Foot のサムネイル・クリック拡大・effective による active 表示）
 - WebUI での**関節位置編集と candidate 再生成**（肩/肘/手首/腰/膝/足首をドラッグ or 数値で調整 → `joint-edits.json` 保存 → pose_split 再実行で分割更新）
 - **Rig Assistant 連携用の出力仕様**（`docs/rig-assistant-output-spec.md` + `configs/schemas/*.schema.json`。PSD / rig-manifest / pose-landmarks / joint-edits と parent・characterSide・手動修正の読み取り契約を定義）
-- 口・閉じ目修復（`repair --expressions` / `--layer-overrides`）
+- 口・閉じ目修復（`repair --expressions` / `--layer-overrides`。mouth.png の空レイヤーも `--expressions` で差し替え可能）
 - WebUI レイヤー編集（表示/非表示・順序・単独表示・必須チェック・元画像比較・PSD再生成）
 - QA ゲート（`productionReady` は構造+表情登録の自動判定）
 
@@ -327,4 +327,39 @@ Rig Assistant 本体はこのリポジトリに実装しない。PSD Maker 側�
 
 ---
 
-NEXT ACTION: 次 Phase は (4) mouth 空問題の See-through 側改善（See-through または既存 repair を利用した実用的 fallback。自動補完が安全でない場合は明確な手動修復導線を完成）。新規画像による GPU 回帰テストは当面行わない。
+## mouth 空問題の修復導線（Phase 4 完了 2026-09-03）
+
+See-through が mouth.png を空で生成する問題の、実用的な対処。
+
+### 方針
+- **口の自動補完は実装しない**（品質を保証できないため）
+  - See-through が口を分離できないケースでは mouth.png / mouth_close.png が揃って無く、
+    補完に使える安全な材料が無い。顔（face.png）からの機械的な切り出しは唇・輪郭・陰影の
+    取り違えリスクが高く、「開閉できる口パーツ」としては使えない。
+  - See-through 側の改善は別リポジトリ（ピン留め外部）のスコープ。このリポジトリでは
+    **既存 repair を利用した手動修復導線を完成**させた。
+
+### 実装（fix: allow mouth.png replacement via repair --expressions）
+- **`scripts/inspect_layers.py` の `EXPRESSION_FILES` に `mouth.png` を追加**
+  - 従来 `--expressions` で差し替えられたのは mouth_open / mouth_close / eye_close のみで、
+    **肝心の mouth.png（live2d Mouth・anime25 mouth_close の基本レイヤー）が対象外**だった。
+  - これにより `repair JOB --expressions <dir>` で、dir に置いた mouth.png を差し替えられる
+    （mouth_open / mouth_close / eye_close も同ディレクトリで一括差し替え可）。
+  - anime25 で mouth.png を `--layer-overrides` に置いた場合も、`--expressions` を使うよう
+    inspect_layers が誘導する。
+- **WebUI の口 empty 警告を明確化**（`layerEditor.ts`）
+  - 「口の絵は自動では補完しません（品質を保証できないため）」を明記
+  - repair コマンドと、置くべきファイル（mouth.png 必須 + mouth_open / mouth_close /
+    eye_close は任意）を具体的に案内
+
+### 検証
+- anomaly-t2（mouth.png 可視ピクセル 0）の processed/layers に対して、
+  口パーツを置いた `--expressions` で inspect_layers.py を実行
+  - report の `expressionFiles: ["mouth.png"]`、出力 mouth.png の可視ピクセル 0 → 4800 を確認
+- `npm test` 24/24 pass / `webui tsc --noEmit` exit 0
+
+---
+
+NEXT ACTION: 4 Phase（脚の coarse/subdivided 切替・関節編集/candidate 再生成・Rig Assistant 出力仕様・mouth 空の修復導線）は全て完了。
+残タスクは 任意: 口 empty の完全自動化（See-through 品質改善 or 口パーツ自動生成の研究）、Tauri デスクトップアプリ化、
+Anime2.5 契約の完全削除。新規画像による GPU 回帰テストは当面行わない。
