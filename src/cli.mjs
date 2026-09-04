@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { buildPsd, resolvePoseContract, readPngRgba, splitImageLeftRight, writePngRgba } from './psd.mjs';
 import { listJobs, loadJob, prepareJob, updateJob } from './job.mjs';
 import { runQa } from './qa.mjs';
@@ -94,6 +94,32 @@ function runPython(script, args, pythonOverride) {
   });
   if (result.status !== 0) throw new Error((result.stderr || result.stdout || `${script} failed`).trim());
   return (result.stdout || '').trim();
+}
+
+// scripts/*.py を JSONL で実行し、Python の stdout（JSON Lines）を node の stdout へ
+// リアルタイムに中継する。デスクトップアプリ（Rust）は node の stdout を1行ずつ読むため、
+// spawnSync（完了まで出力をため込む）だと DL 中のイベントが終了まで届かない。
+// Python 側が各行を flush=True で出力する前提（model_status.py の emit）。
+function runPythonJsonlStream(script, args, python) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(python, [path.join(PROJECT_ROOT, 'scripts', script), ...args], {
+      cwd: PROJECT_ROOT,
+      windowsHide: true,
+      env: { ...process.env, PYTHONUTF8: '1' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stderr = '';
+    child.stdout.pipe(process.stdout);
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk;
+    });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(stderr.trim() || `${script} failed (exit code ${code})`));
+    });
+  });
 }
 
 // JSONL モード: 長時間タスクのステージ遷移を機械向け（JSON Lines）で stdout へ出す。
@@ -421,8 +447,9 @@ function modelsStatus() {
   return JSON.parse(stdout);
 }
 
-// モデルのダウンロード（不足分のみ）。--jsonl 時は進捗イベントを JSONL で返す。
-function modelsDownload(options) {
+// モデルのダウンロード（不足分のみ）。--jsonl 時は Python の JSONL（stage / model 名 / result）を
+// リアルタイムに中継して返す（DL 完了を待って UI へ一括送信しない）。
+async function modelsDownload(options) {
   const python = localEnvironment().python;
   if (!fs.existsSync(python)) {
     const message = 'See-through venv is not ready (run doctor to check).';
@@ -430,7 +457,11 @@ function modelsDownload(options) {
     throw new Error(message);
   }
   const args = ['--config', path.join(PROJECT_ROOT, 'configs', 'models.json'), '--mode', 'download'];
-  if (options['jsonl']) args.push('--jsonl');
+  if (options['jsonl']) {
+    args.push('--jsonl');
+    await runPythonJsonlStream('model_status.py', args, python);
+    return '';
+  }
   return runPython('model_status.py', args, python);
 }
 
@@ -487,9 +518,9 @@ export async function main(argv = process.argv.slice(2)) {
     if (sub === 'status') {
       print(modelsStatus(), true);
     } else if (sub === 'download') {
-      const stdout = modelsDownload(options);
-      if (options['jsonl']) process.stdout.write(stdout);
-      else print(JSON.parse(stdout), true);
+      const stdout = await modelsDownload(options);
+      // --jsonl 時は runPythonJsonlStream が既に stdout へ中継済み（ここでは何も出さない）。
+      if (!options['jsonl'] && stdout) print(JSON.parse(stdout), true);
     } else {
       throw new Error('Usage: live2d4psd models status|download');
     }

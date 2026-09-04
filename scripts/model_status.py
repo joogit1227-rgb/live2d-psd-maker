@@ -35,10 +35,14 @@ def collect_cache() -> dict[str, dict]:
     cache: dict[str, dict] = {}
     for repo in info.repos:
         refs = {name: _resolve_commit(commit) for name, commit in repo.refs.items()}
+        # snapshots/ に実在するコミット一覧。refs は「ブランチ名（main 等）でのDL」時にしか
+        # 書かれないため、コミットハッシュ直指定DL（models download）の判定に使う。
+        commits = {revision.commit_hash for revision in repo.revisions}
         cache[repo.repo_id] = {
             "present": True,
             "revision": refs.get("main"),
             "refs": refs,
+            "commits": commits,
             "sizeOnDisk": repo.size_on_disk,
         }
     return cache
@@ -51,6 +55,10 @@ def build_status(models: list[dict], cache: dict[str, dict]) -> list[dict]:
         cached = cache.get(model["repoId"]) or {}
         revision = cached.get("revision")
         expected = model.get("revision")
+        # 期待コミットの snapshot が実在すれば ok。
+        # refs/main が無い（コミットハッシュ直指定DL直後）でも正しく判定できる。
+        commits = set(cached.get("commits") or [])
+        has_expected_snapshot = bool(commits) and expected in commits
         rows.append(
             {
                 "id": model["id"],
@@ -59,7 +67,7 @@ def build_status(models: list[dict], cache: dict[str, dict]) -> list[dict]:
                 "present": bool(cached),
                 "revision": revision,
                 "expectedRevision": expected,
-                "ok": bool(cached) and revision == expected,
+                "ok": bool(cached) and (revision == expected or has_expected_snapshot),
                 "bytes": cached.get("sizeOnDisk"),
             }
         )
