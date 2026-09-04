@@ -161,7 +161,7 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 - API: `GET /api/jobs/{jobId}/pose` / `POST /api/jobs/{jobId}/pose/choice`（サーバー側検証付き）
 - rig-manifest の candidate に `parent` を追加（腕: UpperArm→Forearm→Hand、脚: Thigh→LowerLeg→Foot）＝将来の Rig Assistant 用（PSD はフラットのまま）
 
-### 現状の制約（将来対応）
+### Candidate プレビューの制約（将来対応）
 
 - 脚（Thigh/LowerLeg/Foot）は WebUI では表示のみ。粗い脚レイヤーが layer-contract に無いため coarse/subdivided 切替は未実装
 - candidate 画像のプレビュー、関節ドラッグ編集は未実装
