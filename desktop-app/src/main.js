@@ -392,6 +392,17 @@ window.addEventListener("DOMContentLoaded", () => {
     }
   });
 
+  // 詳細な結果（実行ログ）の表示/非表示ラベルを、現在の状態に合わせて変える。
+  const resultDetails = document.querySelector("#result-details");
+  const resultDetailsLabel = document.querySelector("#result-details-label");
+  const syncResultDetailsLabel = () => {
+    resultDetailsLabel.textContent = resultDetails.open
+      ? "詳細な結果を隠す"
+      : "詳細な結果を表示";
+  };
+  resultDetails.addEventListener("toggle", syncResultDetailsLabel);
+  syncResultDetailsLabel();
+
   // 起動時に自己診断を自動実行して、Node CLI への疎通を確認する。
   runCli(["self-test"]);
   // 環境の状態（Python / 変換エンジン / モデル）を表示する。
