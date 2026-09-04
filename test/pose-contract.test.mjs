@@ -92,3 +92,37 @@ test('resolvePoseContract honours LegL coarse override and keeps the other side 
   assert.ok(targets.includes('Thigh_R'), 'opposite side unaffected');
   assert.ok(!targets.includes('LegR'), 'opposite side stays subdivided');
 });
+
+test('expandPoseContract inserts Shoulder/Elbow/Knee when accepted, in chain order', () => {
+  const rig = makeRig([
+    'Shoulder_L', 'UpperArm_L', 'Elbow_L', 'Forearm_L', 'Hand_L',
+    'Thigh_L', 'Knee_L', 'LowerLeg_L', 'Foot_L',
+  ]);
+  const { layers } = expandPoseContract(contract, rig);
+  const targets = targetsOf(layers);
+  const idx = (name) => targets.indexOf(name);
+  assert.ok(targets.includes('Shoulder_L'), 'Shoulder_L present');
+  assert.ok(targets.includes('Elbow_L'), 'Elbow_L present');
+  assert.ok(targets.includes('Knee_L'), 'Knee_L present');
+  // 腕: Shoulder -> UpperArm -> Elbow -> Forearm -> Hand
+  assert.ok(idx('Shoulder_L') >= 0 && idx('Shoulder_L') < idx('UpperArm_L'));
+  assert.ok(idx('UpperArm_L') < idx('Elbow_L'));
+  assert.ok(idx('Elbow_L') < idx('Forearm_L'));
+  assert.ok(idx('Forearm_L') < idx('Hand_L'));
+  // 脚: Thigh -> Knee -> LowerLeg -> Foot
+  assert.ok(idx('Thigh_L') < idx('Knee_L'));
+  assert.ok(idx('Knee_L') < idx('LowerLeg_L'));
+  assert.ok(idx('LowerLeg_L') < idx('Foot_L'));
+  assert.ok(!targets.includes('ArmL') && !targets.includes('LegL'), 'coarse replaced');
+});
+
+test('expandPoseContract falls back to 3-part limb when Shoulder/Elbow/Knee absent', () => {
+  const rig = makeRig(['UpperArm_L', 'Forearm_L', 'Hand_L', 'Thigh_L', 'LowerLeg_L', 'Foot_L']);
+  const { layers } = expandPoseContract(contract, rig);
+  const targets = targetsOf(layers);
+  assert.ok(!targets.includes('Shoulder_L'), 'no Shoulder when not accepted');
+  assert.ok(!targets.includes('Elbow_L'), 'no Elbow when not accepted');
+  assert.ok(!targets.includes('Knee_L'), 'no Knee when not accepted');
+  assert.ok(targets.includes('UpperArm_L') && targets.includes('Forearm_L') && targets.includes('Hand_L'));
+  assert.ok(targets.includes('Thigh_L') && targets.includes('LowerLeg_L') && targets.includes('Foot_L'));
+});

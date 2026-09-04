@@ -144,8 +144,17 @@ export function expandPoseContract(baseContract, rigManifest) {
   for (const entry of baseContract.layers) {
     if (entry.target === 'ArmL' || entry.target === 'ArmR') {
       const side = entry.target === 'ArmL' ? 'L' : 'R';
-      if (sideAccepted(side, ['UpperArm', 'Forearm', 'Hand'])) {
-        for (const part of ['UpperArm', 'Forearm', 'Hand']) {
+      if (sideAccepted(side, ARM_CORE)) {
+        const parts = [...ARM_CORE];
+        // Elbow 帯が accepted なら UpperArm と Forearm の間へ挿入。
+        if (byTarget.get(`Elbow_${side}`)?.quality === 'accepted') {
+          parts.splice(parts.indexOf('Forearm'), 0, 'Elbow');
+        }
+        // Shoulder も accepted なら先頭へ（無ければ粗い側で省略）。
+        if (byTarget.get(`Shoulder_${side}`)?.quality === 'accepted') {
+          parts.unshift('Shoulder');
+        }
+        for (const part of parts) {
           layers.push({
             target: `${part}_${side}`,
             sources: [`${part}_${side}.png`, ...(entry.sources || [])],
@@ -159,11 +168,15 @@ export function expandPoseContract(baseContract, rigManifest) {
     }
     if (entry.target === 'LegL' || entry.target === 'LegR') {
       // 脚も Arm と同じ思想。Thigh + LowerLeg が accepted なら細分化へ置換し
-      // （Foot は accepted のときだけ追加）、そうでなければ粗い LegL/LegR
-      // （legwear.png = 粗い脚 fallback）を残す。
+      // （Knee 帯は accepted のときだけ Thigh と LowerLeg の間へ、Foot は
+      // accepted のときだけ追加）、そうでなければ粗い LegL/LegR を残す。
       const side = entry.target === 'LegL' ? 'L' : 'R';
-      if (sideAccepted(side, ['Thigh', 'LowerLeg'])) {
-        for (const part of ['Thigh', 'LowerLeg']) {
+      if (sideAccepted(side, LEG_CORE)) {
+        const parts = [...LEG_CORE];
+        if (byTarget.get(`Knee_${side}`)?.quality === 'accepted') {
+          parts.splice(parts.indexOf('LowerLeg'), 0, 'Knee');
+        }
+        for (const part of parts) {
           layers.push({
             target: `${part}_${side}`,
             sources: [`${part}_${side}.png`, 'legwear.png'],
@@ -187,9 +200,11 @@ export function expandPoseContract(baseContract, rigManifest) {
   return { ...baseContract, layers };
 }
 
-const ARM_PARTS = ['UpperArm', 'Forearm', 'Hand'];
-// 脚の細分化コア部位（Foot は靴が無い etc. で optional）。粗い脚は LegL/LegR。
-const LEG_PARTS = ['Thigh', 'LowerLeg'];
+// 腕・脚の細分化パーツ構成（Shoulder/Elbow/Knee は accepted のときだけ挿入）。
+const ARM_CORE = ['UpperArm', 'Forearm', 'Hand'];
+const ARM_PARTS = ['Shoulder', 'UpperArm', 'Elbow', 'Forearm', 'Hand'];
+const LEG_CORE = ['Thigh', 'LowerLeg'];
+const LEG_PARTS = ['Thigh', 'Knee', 'LowerLeg', 'Foot'];
 
 /**
  * Apply user overrides to a copy of the rig manifest quality.
@@ -207,7 +222,8 @@ export function applyPoseOverrides(rigManifest, overrides = {}) {
   const candidates = (rigManifest.candidates || []).map((c) => ({ ...c }));
   const byTarget = new Map(candidates.map((c) => [c.target, c]));
   const refused = [];
-  // Arm overrides: subdivided は UpperArm/Forearm/Hand の3つ accepted が必要。
+  // Arm overrides: subdivided は UpperArm/Forearm/Hand の3つ accepted が必要
+  // （Shoulder/Elbow は任意。coarse 指定時は Shoulder/Elbow 含む全部を落とす）。
   for (const side of ['L', 'R']) {
     const arm = overrides[`Arm${side}`];
     if (!arm) continue;
@@ -217,23 +233,23 @@ export function applyPoseOverrides(rigManifest, overrides = {}) {
         if (c && c.quality === 'accepted') c.quality = 'ambiguous';
       }
     } else if (arm === 'subdivided') {
-      const allAccepted = ARM_PARTS.every(
+      const allAccepted = ARM_CORE.every(
         (part) => byTarget.get(`${part}_${side}`)?.quality === 'accepted',
       );
       if (!allAccepted) refused.push(`Arm${side}`);
     }
   }
-  // Leg overrides: subdivided は Thigh+LowerLeg の2つ accepted で可（Foot は任意）。
+  // Leg overrides: subdivided は Thigh+LowerLeg の2つ accepted で可（Knee/Foot は任意）。
   for (const side of ['L', 'R']) {
     const leg = overrides[`Leg${side}`];
     if (!leg) continue;
     if (leg === 'coarse') {
-      for (const part of [...LEG_PARTS, 'Foot']) {
+      for (const part of LEG_PARTS) {
         const c = byTarget.get(`${part}_${side}`);
         if (c && c.quality === 'accepted') c.quality = 'ambiguous';
       }
     } else if (leg === 'subdivided') {
-      const coreAccepted = LEG_PARTS.every(
+      const coreAccepted = LEG_CORE.every(
         (part) => byTarget.get(`${part}_${side}`)?.quality === 'accepted',
       );
       if (!coreAccepted) refused.push(`Leg${side}`);

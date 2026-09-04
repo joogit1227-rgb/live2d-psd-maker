@@ -21,16 +21,16 @@
         "properties": {
           "target": {
             "type": "string",
-            "pattern": "^(UpperArm|Forearm|Hand|Thigh|LowerLeg|Foot)_[LR]$",
+            "pattern": "^(Shoulder|UpperArm|Elbow|Forearm|Hand|Thigh|Knee|LowerLeg|Foot)_[LR]$",
             "description": "PSD layer name when accepted; equals CharacterSide + Part"
           },
           "part": {
             "type": "string",
-            "enum": ["UpperArm", "Forearm", "Hand", "Thigh", "LowerLeg", "Foot"]
+            "enum": ["Shoulder", "UpperArm", "Elbow", "Forearm", "Hand", "Thigh", "Knee", "LowerLeg", "Foot"]
           },
           "parent": {
             "type": ["string", "null"],
-            "pattern": "^(UpperArm|Forearm|Hand|Thigh|LowerLeg|Foot)_[LR]$",
+            "pattern": "^(Shoulder|UpperArm|Elbow|Forearm|Hand|Thigh|Knee|LowerLeg|Foot)_[LR]$",
             "description": "target of the parent part on the same characterSide; null for the limb root"
           },
           "sourceLayer": { "type": "string", "description": "original See-through coarse layer (handwear/legwear/footwear.png)" },

@@ -106,7 +106,7 @@ test('rig-manifest schema rejects unknown candidate fields and bad target names'
   assert.ok(validateInstance(rig, rigSchema).some((error) => error.includes('unexpected property "unexpectedField"')));
 
   const rig2 = fixtureRig();
-  rig2.candidates[0].target = 'Elbow_R';
+  rig2.candidates[0].target = 'Wrist_R';
   assert.ok(validateInstance(rig2, rigSchema).some((error) => error.includes('does not match')));
 });
 

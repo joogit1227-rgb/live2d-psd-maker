@@ -20,9 +20,11 @@ Quality states per candidate:
                  original coarse layer must remain (no subdivided layer)
   unavailable  - the source layer is empty or joints could not be detected
 
-Arms use connected-component assignment (A0). Legs use the existing
-polyline-distance logic. Feet keep the ankle-mid split; an empty footwear
-layer yields no Foot candidate.
+Arms use connected-component assignment (A0) and split into
+Shoulder / UpperArm / Forearm / Hand (Shoulder boundary adjustable).
+Legs use polyline-distance logic and split into Thigh / Knee / LowerLeg,
+where the knee is a band centred on the knee landmark (adjustable width).
+Feet keep the ankle-mid split; an empty footwear layer yields no Foot candidate.
 
 This script never modifies processed/layers; it only writes under
 processed/pose/. The finalize integration decides which accepted candidates
@@ -120,28 +122,51 @@ def extend_for_hand(joints):
     return joints + [tip]
 
 
-def build_arm_parts(joints, overlap_px):
+def build_arm_parts(joints, overlap_px, shoulder_ratio=0.25, elbow_band_ratio=0.15):
+    """Arm ranges along the shoulder->elbow->wrist->tip polyline.
+
+    Shoulder region = top `shoulder_ratio` of the shoulder->elbow segment.
+    The elbow is a band centred on the elbow landmark (half-width
+    `elbow_band_ratio * shoulder->elbow distance`), NOT a single cut point.
+    All boundaries overlap by overlap_px (adjustable constants).
+    """
     segs, total = polyline_segments(joints)
     cum = [0.0]
     for (_a, _b, _start, L) in segs:
         cum.append(cum[-1] + L)
     o = overlap_px / 2.0
+    shoulder_cut = max(0.0, min(shoulder_ratio * cum[1], cum[1]))
+    half = elbow_band_ratio * cum[1]
+    elbow_lo = max(0.0, cum[1] - half)
+    elbow_hi = min(cum[2], cum[1] + half)
     return [
-        ("UpperArm", 0.0, cum[1] + o),
-        ("Forearm", cum[1] - o, cum[2] + o),
+        ("Shoulder", 0.0, shoulder_cut + o),
+        ("UpperArm", shoulder_cut - o, elbow_lo + o),
+        ("Elbow", elbow_lo - o, elbow_hi + o),
+        ("Forearm", elbow_hi - o, cum[2] + o),
         ("Hand", cum[2] - o, cum[-1]),
     ]
 
 
-def build_leg_parts(joints, overlap_px):
+def build_leg_parts(joints, overlap_px, knee_band_ratio=0.10):
+    """Leg ranges along the hip->knee->ankle polyline.
+
+    The knee is NOT a single cut point: it is a band centred on the knee
+    landmark, bounded `knee_band_ratio * hip->ankle` above and below the knee
+    (adjustable constant). Boundaries overlap by overlap_px.
+    """
     segs, total = polyline_segments(joints)
     cum = [0.0]
     for (_a, _b, _start, L) in segs:
         cum.append(cum[-1] + L)
     o = overlap_px / 2.0
+    half = knee_band_ratio * cum[-1]
+    knee_lo = max(0.0, cum[1] - half)
+    knee_hi = min(cum[-1], cum[1] + half)
     return [
-        ("Thigh", 0.0, cum[1] + o),
-        ("LowerLeg", cum[1] - o, cum[-1]),
+        ("Thigh", 0.0, knee_lo + o),
+        ("Knee", knee_lo - o, knee_hi + o),
+        ("LowerLeg", knee_hi - o, cum[-1]),
     ]
 
 
@@ -280,11 +305,14 @@ def split_footwear(footwear, kps, overlap_px):
 SIDE_MIRROR = {"L": "R", "R": "L"}
 # Character-side parent chain for future Rig Assistant use (PSD stays flat).
 PART_PARENT = {
-    "UpperArm": None,
-    "Forearm": "UpperArm",
+    "Shoulder": None,
+    "UpperArm": "Shoulder",
+    "Elbow": "UpperArm",
+    "Forearm": "Elbow",
     "Hand": "Forearm",
     "Thigh": None,
-    "LowerLeg": "Thigh",
+    "Knee": "Thigh",
+    "LowerLeg": "Knee",
     "Foot": "LowerLeg",
 }
 
@@ -300,6 +328,12 @@ def main():
     ap.add_argument("--out-root", help="output root (default <job>/processed/pose)")
     ap.add_argument("--model", default=os.path.join(PROJECT_ROOT, ".still2rig-psd", "models", "dw-ll_ucoco_384.onnx"))
     ap.add_argument("--overlap-px", type=float, default=40.0)
+    ap.add_argument("--shoulder-ratio", type=float, default=0.25,
+                    help="Shoulder region = top fraction of the shoulder->elbow segment (adjustable)")
+    ap.add_argument("--elbow-band-ratio", type=float, default=0.15,
+                    help="elbow band half-width = fraction of shoulder->elbow distance, band centred on the elbow (adjustable)")
+    ap.add_argument("--knee-band-ratio", type=float, default=0.10,
+                    help="knee band half-width = fraction of hip->ankle distance, band centred on the knee (adjustable)")
     ap.add_argument("--conf-threshold", type=float, default=0.5,
                     help="below this, affected candidates are marked low-confidence")
     ap.add_argument("--max-skel-dist", type=float, default=200.0,
@@ -416,7 +450,7 @@ def main():
                                    ["r_shoulder", "r_elbow", "r_wrist"]])
     armR_joints = extend_for_hand([tuple(kps[n][:2]) for n in
                                    ["l_shoulder", "l_elbow", "l_wrist"]])
-    arm_ranges = build_arm_parts(armL_joints, args.overlap_px)
+    arm_ranges = build_arm_parts(armL_joints, args.overlap_px, args.shoulder_ratio, args.elbow_band_ratio)
     arm_canvases = {}
     for suffix in ("L", "R"):
         for (pname, _lo, _hi) in arm_ranges:
@@ -458,32 +492,35 @@ def main():
             else:
                 add_candidate(pname, suffix, "ambiguous", 0, "handwear.png")
 
-    # ---- legs: existing polyline logic ----
+    # ---- legs: existing polyline logic + knee band ----
     leg_path = os.path.join(layers_dir, "legwear.png")
     leg_pixels = layer_pixels(Image.open(leg_path)) if os.path.exists(leg_path) else 0
     legL_joints = [tuple(kps[n][:2]) for n in ["r_hip", "r_knee", "r_ankle"]]
     legR_joints = [tuple(kps[n][:2]) for n in ["l_hip", "l_knee", "l_ankle"]]
+    leg_ranges_by_side = {
+        "L": build_leg_parts(legL_joints, args.overlap_px, args.knee_band_ratio),
+        "R": build_leg_parts(legR_joints, args.overlap_px, args.knee_band_ratio),
+    }
     leg_canvases = {}
     for suffix, joints in (("L", legL_joints), ("R", legR_joints)):
-        for (pname, _lo, _hi) in build_leg_parts(joints, args.overlap_px):
+        for (pname, _lo, _hi) in leg_ranges_by_side[suffix]:
             leg_canvases[pname + "_" + suffix] = np.zeros((IMG_W, IMG_W, 4), dtype=np.uint8)
     if leg_pixels > 0:
         leg_img = Image.open(leg_path).convert("RGBA")
         leg_polys = [
-            {"suffix": "L", "joints": legL_joints,
-             "ranges": build_leg_parts(legL_joints, args.overlap_px)},
-            {"suffix": "R", "joints": legR_joints,
-             "ranges": build_leg_parts(legR_joints, args.overlap_px)},
+            {"suffix": "L", "joints": legL_joints, "ranges": leg_ranges_by_side["L"]},
+            {"suffix": "R", "joints": legR_joints, "ranges": leg_ranges_by_side["R"]},
         ]
         leg_canvases.update(classify_to_canvases(leg_img, leg_polys))
     for suffix in ("L", "R"):
+        part_names = [pname for (pname, _lo, _hi) in leg_ranges_by_side[suffix]]
         part_px = {}
-        for pname in ("Thigh", "LowerLeg"):
+        for pname in part_names:
             key = f"{pname}_{suffix}"
             canvas = leg_canvases[key]
             part_px[pname] = int((canvas[:, :, 3] > 0).sum())
         leg_ok = sum(1 for p in part_px.values() if p > 0) >= 2
-        for pname in ("Thigh", "LowerLeg"):
+        for pname in part_names:
             key = f"{pname}_{suffix}"
             canvas = leg_canvases[key]
             px = part_px[pname]
