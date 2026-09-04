@@ -1,6 +1,6 @@
 # Rig Assistant 連携用 出力仕様
 
-Still2Rig PSD Maker が生成する成果物を、**別プロジェクト（Rig Assistant 等）から
+Live2D4PSD Maker が生成する成果物を、**別プロジェクト（Rig Assistant 等）から
 安定して読み取るための公開仕様**。
 
 - 対象: `finalize` / `repair` で生成される Live2D 契約（`--contract live2d`）ジョブ
