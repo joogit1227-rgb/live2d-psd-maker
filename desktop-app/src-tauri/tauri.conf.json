@@ -39,7 +39,9 @@
       "../scripts": "desktop-app/scripts",
       "../../package.json": "package.json",
       "../../.gitignore": ".gitignore",
-      "../../node_modules/ag-psd": "node_modules/ag-psd"
+      "../../node_modules/ag-psd": "node_modules/ag-psd",
+      "../../node_modules/pako": "node_modules/pako",
+      "../../node_modules/base64-js": "node_modules/base64-js"
     }
   }
 }
