@@ -26,6 +26,7 @@ Usage:
   live2d4psd run JOB [--backend local] [--group-offload]
   live2d4psd finalize JOB [--from-psd FILE | --from-layers DIR] [--expressions DIR] [--layer-overrides DIR] [--jsonl]
   live2d4psd repair JOB [--from-psd FILE | --from-layers DIR] [--expressions DIR] [--layer-overrides DIR] [--jsonl]
+  live2d4psd export JOB --to DIR [--psd-name NAME]
   live2d4psd split-lr JOB --layer NAME.png [--adopt|--reject]
   live2d4psd status [JOB] [--json]
   live2d4psd models status
@@ -387,6 +388,42 @@ function repair(jobId, options) {
   return { jobId, repairId, before, build: assembled.build, qa: assembled.qa, result: after };
 }
 
+// finalize / repair 済みの成果物（最終PSD / QAレポート / コンタクトシート）を指定ディレクトリへコピーする。
+// ジョブ内部（.still2rig-psd/jobs/...）の成果物はそのまま残し（再現性のため）、
+// ユーザーが分かりやすい場所（元画像と同じフォルダ等）へのコピーだけを追加する。
+function exportJobArtifacts(jobId, options) {
+  const { manifest } = loadJob(jobId);
+  const to = options['to'] ? path.resolve(options['to']) : '';
+  if (!to) throw new Error('Usage: live2d4psd export JOB --to DIR [--psd-name NAME]');
+  const result = manifest.result || {};
+  if (!result.psd) throw new Error('Finalize the job before exporting.');
+
+  const resolveProject = (value) => (value ? path.resolve(PROJECT_ROOT, value) : null);
+  const psdSource = resolveProject(result.psd);
+  if (!psdSource || !fs.existsSync(psdSource)) {
+    throw new Error(`Final PSD is missing: ${psdSource}`);
+  }
+
+  let psdName = options['psd-name'] || path.basename(psdSource);
+  if (psdName.includes('/') || psdName.includes('\\')) {
+    throw new Error('--psd-name must be a file name (no directories).');
+  }
+  fs.mkdirSync(to, { recursive: true });
+
+  const files = [];
+  const copy = (source, name) => {
+    if (!source || !fs.existsSync(source)) return;
+    const destination = path.join(to, name);
+    fs.copyFileSync(source, destination);
+    files.push(destination);
+  };
+  copy(psdSource, psdName);
+  copy(resolveProject(result.qaReport), 'qa-report.json');
+  copy(resolveProject(result.contactSheet), 'layer-contact-sheet.jpg');
+
+  return { jobId, dir: to, files };
+}
+
 function splitLr(jobId, options) {
   const { root } = loadJob(jobId);
   if (!options['layer']) throw new Error('Usage: live2d4psd split-lr JOB --layer NAME.png [--adopt|--reject]');
@@ -509,6 +546,9 @@ export async function main(argv = process.argv.slice(2)) {
   } else if (command === 'repair') {
     const result = repair(positional[0], options);
     if (!options['jsonl']) print(result, true);
+  } else if (command === 'export') {
+    if (!positional[0]) throw new Error('Usage: live2d4psd export JOB --to DIR [--psd-name NAME]');
+    print(exportJobArtifacts(positional[0], options), true);
   } else if (command === 'split-lr') {
     print(splitLr(positional[0], options), options.json);
   } else if (command === 'status') {

@@ -102,6 +102,23 @@ test('runs prepare, local result, and finalize through the public CLI', () => {
   const inspection = JSON.parse(fs.readFileSync(path.join(jobDir, 'reports', 'layer-inspection.json'), 'utf8'));
   assert.deepEqual(inspection.layerOverrides, ['topwear.png']);
 
+  // export: finalize 成果物（PSD / QAレポート / コンタクトシート）を指定ディレクトリへコピーする。
+  const exportDir = path.join(fixtureRoot, 'exported');
+  const exported = spawnSync('node', [
+    path.join(PROJECT_ROOT, 'bin', 'live2d4psd.mjs'),
+    'export', jobId,
+    '--to', exportDir,
+    '--psd-name', 'sample-Live2D.psd',
+  ], {
+    cwd: PROJECT_ROOT,
+    encoding: 'utf8',
+    maxBuffer: 20 * 1024 * 1024,
+  });
+  assert.equal(exported.status, 0, exported.stderr);
+  assert.ok(fs.existsSync(path.join(exportDir, 'sample-Live2D.psd')), 'exported PSD should exist');
+  assert.ok(fs.existsSync(path.join(exportDir, 'qa-report.json')), 'exported QA report should exist');
+  assert.ok(fs.existsSync(path.join(exportDir, 'layer-contact-sheet.jpg')), 'exported contact sheet should exist');
+
   const repaired = spawnSync('node', [
     path.join(PROJECT_ROOT, 'bin', 'live2d4psd.mjs'),
     'repair', jobId,

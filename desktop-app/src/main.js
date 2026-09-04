@@ -285,6 +285,17 @@ async function openImageDialog() {
   }
 }
 
+// 元画像パスから「同じフォルダ」と「元画像名（拡張子なし）」を取り出す。
+function outputFolderForImage(imagePath) {
+  const normalized = String(imagePath).replace(/\\/g, "/");
+  const slash = normalized.lastIndexOf("/");
+  const dir = slash >= 0 ? normalized.slice(0, slash) : ".";
+  const base = slash >= 0 ? normalized.slice(slash + 1) : normalized;
+  const dot = base.lastIndexOf(".");
+  const stem = dot > 0 ? base.slice(0, dot) : base;
+  return { dir, stem };
+}
+
 // 画像 → See-through（約30分）→ PSD の変換を実行する。
 async function startConversion() {
   if (!selectedImagePath || converting) return;
@@ -334,13 +345,28 @@ async function startConversion() {
       return;
     }
 
-    setConvertStatus("PSD の作成が完了しました");
+    // 4. 成果物を「元画像と同じフォルダ / 元画像名-Live2D」にも保存する
+    // （ジョブ内の深い出力先だけだと分かりづらいため）。
+    const outputBase = outputFolderForImage(selectedImagePath);
+    const exportDir = `${outputBase.dir}/${outputBase.stem}-Live2D`;
+    const exportPsdName = `${outputBase.stem}-Live2D.psd`;
+    setConvertStatus("PSD を保存しています…");
+    const exportOutput = await invoke("run_cli", {
+      args: ["export", jobId, "--to", exportDir, "--psd-name", exportPsdName],
+    });
+    if (exportOutput && exportOutput.exit_code === 0) {
+      setConvertStatus(`変換が完了しました。「${exportDir}」に保存しました`);
+      convertImageNode.textContent = `保存したPSD: ${exportDir}/${exportPsdName}`;
+    } else {
+      setConvertStatus("変換は完了しましたが、PSD のコピーに失敗しました");
+      convertImageNode.textContent = exportOutput?.stderr || String(exportOutput?.exit_code);
+    }
     convertStage = null;
     convertProgressBlock.hidden = false;
     convertProgressBar.value = 100;
     convertProgressText.textContent = "変換が完了しました";
     resultNode.textContent = JSON.stringify(
-      { jobId, result: finalizeResult.result || null },
+      { jobId, result: finalizeResult.result || null, exported: exportDir },
       null,
       2,
     );
