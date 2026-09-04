@@ -12,7 +12,7 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 
 - ローカル See-through 実行（`run JOB --backend local`、RTX 5060 Ti 実機検証済み）
 - 4経路の入力ソース: See-through / 既存PSD（`--from-psd`）/ 透過PNGレイヤー群（`--from-layers`）/ 手動差し替え
-- Live2D レイヤー契約（既定・`configs/layer-contract.json`）
+- Live2D 契約（既定）と Anime2.5 互換契約の2契約対応（`--contract live2d|anime25`）
 - 左右分割候補生成（`split-lr --adopt|--reject`、元レイヤー保持）
 - ポーズ分割（DWPose + connected-components、`scripts/pose_split.py`）による腕/脚/足の細分化候補生成と PSD 統合
 - WebUI でのポーズ分割レビュー（品質状態表示・**ArmL/ArmR/LegL/LegR の「細分化/粗い」切替**・`pose-overrides.json` による永続化）
@@ -49,23 +49,20 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 
 - `npm run preview` で `127.0.0.1` にローカル起動（Vite dev server）
 - レイヤー編集パネル（`webui/src/layerEditor.ts`）+ 書き込み API（`webui/vite.config.mjs`）
-- Playwright QA: `npm run qa --workspace @live2d4psd/webui`（全35チェック合格）
+- Anime2.5 モーションビュー（`rigger.js` / `anime25Renderer.ts`）も残存
+  - **注意**: Anime2.5 モーションビューは Live2D 命名の PSD を表示できない。Live2D PSD はレイヤー編集で確認する
+- Playwright QA: `npm run qa --workspace @still2rig-psd/webui`（全35チェック合格）
 
 ## テスト状況
 
-- `npm test` 40/40 パス（pipeline / contract / pose-contract / pose-joint-edits / output-spec / mouth-repair / local）
-- 追加回帰テスト（2026-09-03）:
-  - `test/pose-joint-edits.test.mjs` … joint-edits の検証・差分・confidence=1.0 反映（`src/poseJoints.mjs` を共用）
-  - `test/output-spec.test.mjs` + `test/schema-validator.mjs` … 3 つの JSON Schema（configs/schemas）適合検証
-  - `test/mouth-repair.test.mjs` … `inspect_layers.py --expressions` による mouth.png 差し替え検証
-- `self-test` ok（anime* + live* の契約チェック 11 項目）
+- `npm test` 24/24 パス（pipeline / contract / pose-contract / local）
+- `self-test` ok（anime*+ live* の契約チェック 11 項目）
 - `doctor` ok（localSeeThrough リビジョン一致）
 - WebUI Playwright QA 全35チェック合格
-- desktop-app E2E: `npm run test:e2e` 4 spec 全 pass（smoke / invoke / desktop / gui-gpu-probe・exit 0）
 
 ## 重要な設計判断
 
-- デフォルト契約は **Live2D**（`configs/layer-contract.json`）
+- デフォルト契約は **Live2D**（`configs/layer-contract.json`）。Anime2.5（`layer-map.json`）は互換確認用
 - ローカルSee-through 環境は `.still2rig-psd/` 配下（Git 管理外）
 - 左右分割は確定処理ではなく「分割候補生成」（元レイヤー保持・採用/取消）
 - 入力ハッシュ検証・run-manifest ハッシュ検証・PSD ラウンドトリップ検証を実施
@@ -77,6 +74,7 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 - Tauri デスクトップアプリ化（`docs/desktop-app-roadmap.md` の STEP 2-1 以降）
 - モデル管理 UI / 初回セットアップ画面
 - WebUI の Live2D 対応レンダラ（layer-contract 認識の合成ビュー）
+- Anime2.5 契約（`layer-map.json`）と `rigger.js` モーション系の完全削除（将来タスク）
 - 推論の正確な%プログレス（現状はステージ表示の方針）
 
 ## 次に実施する STEP
@@ -99,7 +97,7 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 
 ## 実装時に守るべき制約
 
-- `npm run live2d4psd -- ...` を使い、マニフェスト由来の工程をスクラッチスクリプトで置き換えない（`AGENTS.md`）
+- `npm run still2rig-psd -- ...` を使い、マニフェスト由来の工程をスクラッチスクリプトで置き換えない（`AGENTS.md`）
 - ソース画像・PSD・ログ等は Git 管理外の `.still2rig-psd/` に置く
 - API キー・個人画像・ローカル絶対パス・モデル重みをトラッキングファイルに載せない
 - `git init` / commit / push / publish / release はユーザー明示指示時のみ
@@ -110,12 +108,14 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 ## 実験ノート（2026-09-02 夜・追記）
 
 ### GUI/CLI 切り分け実験（結論）
+
 - CLI 直実行・GUI（debug exe 直接起動）は完走（nvlddmkm Event 153 なし）
 - wdio/tauri-driver（テストハーネス）経由の長時間推論でのみクラッシュ（Event 153 + forrtl window-CLOSE）。原因は E2E ハーネスのセッションタイムアウトによる console/window ライフサイクル干渉と判断
 - WebView2 の GPU 使用は最大 32MB（無視できる）→ WebView2 競合説は否定
 - E2E（wdio）で実推論（30分 GPU）を流す設計は不向き。ロードマップ方針（--from-layers / fixture 代替）が妥当
 
 ### ポーズ分割プロトタイプ（新規・実験・git 管理外）
+
 - 目的: See-through の handwear/legwear/footwear（1枚レイヤー）をポーズ推定の関節位置で分割し、UpperArm/Forearm/Hand・Thigh/LowerLeg/Foot の分割候補（candidate）を生成
 - 実装（実験用）: .still2rig-psd/pose-prototype/segment_layers.py
   - --job-id <ID> で任意ジョブの processed/layers を入力（汎用化済み）
@@ -131,14 +131,17 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 - 既存パイプライン（See-through → inspect_layers → buildPsd → QA）は未変更
 
 ### 明日の再開ポイント（ポーズ分割の続き）
+
 1. （候補A）configs/layer-contract.json に UpperArm/Forearm/Hand・Thigh/LowerLeg/Foot・SideHair を追加し finalize へ統合（中規模・数時間）
 2. （候補B）別の新規画像（新ジョブ）で当たり外れを評価してから統合判断（評価にはその画像の See-through 実行 約30分・GPU が必要）
 3. 注意: WebUI での candidate 採用は重い（数日）ので後回し推奨。まず CLI / PSD 契約で完結させる
+
 ---
 
 ## ポーズ分割 正式統合 + WebUI Phase（実装完了 2026-09-03）
 
 ### 正式パイプライン統合（feat: integrate pose-guided Live2D layer splitting）
+
 - `scripts/pose_split.py` を正式スクリプトとして追加（実験コードを scripts/ へ移行・debug 分離）
 - finalize が pose_split を実行し、rig-manifest.json / pose-landmarks.json / candidate PNG を `processed/pose/` に生成
 - `src/psd.mjs` の `expandPoseContract()` で ArmL/ArmR を細分化レイヤーに置換（character-side ごとに UpperArm/Forearm/Hand が全て accepted の場合のみ）
@@ -148,6 +151,7 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 - candidate は character-side 命名（画像左 = Character Right = *_R）
 
 ### WebUI Phase（feat(webui): add pose split review and overrides）
+
 - pose split の品質状態表示（ジョブの「レイヤー編集」内の「ポーズ分割」パネル）
 - ArmL / ArmR ごとに「自動 / 細分化を使う / 元の Arm を使う」を切替
   - ambiguous / unavailable の side は「細分化を使う」を強制不可（API が refused を返し粗い Arm を維持）
@@ -158,12 +162,14 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 - rig-manifest の candidate に `parent` を追加（腕: UpperArm→Forearm→Hand、脚: Thigh→LowerLeg→Foot）＝将来の Rig Assistant 用（PSD はフラットのまま）
 
 ### 現状の制約（将来対応）
+
 - 脚（Thigh/LowerLeg/Foot）は WebUI では表示のみ。粗い脚レイヤーが layer-contract に無いため coarse/subdivided 切替は未実装
 - candidate 画像のプレビュー、関節ドラッグ編集は未実装
 - PSD はフラット構造のまま（グループ化・階層は rig-manifest の parent で表現、別 Phase）
 - ポリライン再フィット（DWPose 誤検出の補正）は未実装（「怪しかったら粗い Arm を残す」方針で実用）
 
 ### 検証済み（既存3ジョブ・新規 See-through なし）
+
 - normal（convert-1788359564296）: 既定=両腕細分化 / 粗い Arm への切替・復帰 / 重複なし / productionReady=true
 - armbent: accepted 側のみ切替可・ambiguous 側は subdivided 強制不可（refused）
 - overlap: 両腕とも粗い Arm 維持・脚の accepted candidate は利用
@@ -193,6 +199,7 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 - 検証: gen-678f647e（全 candidate 表示）・armbent（accepted 側のみ candidate 表示 / ambiguous 側は粗い Arm）・overlap（両腕粗い Arm + 脚 candidate）・override 変更で active が切替・不正画像パスは 404
 
 ### 現状の制約（将来対応）
+
 - 関節編集・画像編集・再推定は未実装（閲覧のみ）。脚の coarse/subdivided 切替は Phase 1 で実装済み
 
 ---
@@ -204,7 +211,7 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 ### 検証済み一覧（ポーズ分割機能は「検証完了」として扱う）
 
 | ケース | ジョブ / 素材 | 結果 |
-|---|---|---|
+| --- | --- | --- |
 | 正常系（標準正面立ち・既存） | convert-1788359564296 | 両腕細分化・脚細分化・productionReady=true |
 | 正常系（腕を曲げた） | pose-eval-armbent | accepted 側のみ細分化・ambiguous 側は粗い Arm fallback・productionReady=true |
 | 正常系（腕が重なる/交差） | pose-eval-overlap | 両腕粗い Arm・脚 accepted 利用・productionReady=true |
@@ -212,6 +219,7 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 | **異常系（低 confidence）** | anomaly-t2（test_image2・conf 0.30〜0.46） | 全 candidate low-confidence → 粗い Arm へ安全 fallback・subdivided 強制は API が拒否・誤分割なし |
 
 ### 異常系テスト（test_image2）で確認できたこと
+
 - 低 confidence 入力では腕を無理に細分化せず、**粗い ArmL/ArmR へ安全に fallback**
 - unsafe な Arm への subdivided 強制はサーバー側で拒否（refused）
 - 脚も accepted でなければ PSD に追加しない（無理に細分化しない）
@@ -219,6 +227,7 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 - test_image3 は異常系として実行不要と判断（test_image2 で安全 fallback を確認済み・素材も同種の低 confidence）
 
 ### 残課題（ポーズ分割とは別課題）
+
 - **`mouth.png` が空になる問題**: 低品質入力（test_image2 等）で See-through が口を分離できず `mouth.png` が可視ピクセル 0 になる。requiredLayers（Mouth）不足で productionReady=false になる。
   - ポーズ分割の fallback は正常だが、これは **See-through 側（入力画像品質）起因**。対応は See-through 品質改善 or 入力画像の事前チェック（mouth 生成可否の判定）を別途検討。
 - `test_image2` / `test_image3` は低 confidence 異常系テスト素材として保持。
@@ -228,13 +237,15 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 ## Mouth 空レイヤー対策 + 脚の扱い改善（実装完了 2026-09-03）
 
 ### Mouth 空レイヤー対策（feat: detect empty mouth layer with actionable warning）
+
 - See-through が mouth.png を「透明な空レイヤー」として生成するケースを検出
   - `src/qa.mjs` の `requiredLayerIssues()` が、必須レイヤー不足を **missing（ソースなし）/ empty（ソースはあるが可視ピクセル 0）** に区別し、`qa-report.json` の `requiredIssues` に記録
 - WebUI: `listLayers` が empty な必須レイヤーを一覧から除外し、`requiredIssues` を返す
-  - 「不足: Mouth（空レイヤー）」表示 + 警告「口レイヤーが生成されませんでした」「元画像または別画像で口パーツを用意してください」+ repair コマンド案内（`npm run live2d4psd -- repair JOB --expressions <dir>`）
+  - 「不足: Mouth（空レイヤー）」表示 + 警告「口レイヤーが生成されませんでした」「元画像または別画像で口パーツを用意してください」+ repair コマンド案内（`npm run still2rig-psd -- repair JOB --expressions <dir>`）
 - 自動生成・補完はしない。正常ジョブでは挙動不変（requiredIssues 空）
 
 ### 脚の扱い改善（feat: refine leg status display in pose panel）
+
 - WebUI の脚セクション表示を改善
   - **Foot unavailable → 「靴なし（素足の可能性）」** と明示（footwear 空を欠落ではなく意図的状態として表示）
   - low-confidence → 「低信頼」、ambiguous → 状態ラベル付き「候補なし」
@@ -247,6 +258,7 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 ## 脚の coarse/subdivided 切替（Phase 1 完了 2026-09-03）
 
 ### 実装（feat: add coarse/subdivided leg choice with LegL/LegR fallback）
+
 - layer-contract.json に **LegL/LegR（粗い脚 fallback）** を Bottomwear の直後に追加
   - sources: `['legwear-l.png', 'legwear.png']`（Arm と同じ左右分割 → 全体フォールバック）
 - `expandPoseContract` を脚対応に統一（旧 Bottomwear 分岐の脚追加ロジックを削除）
@@ -264,11 +276,13 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 - 新規テスト `test/pose-contract.test.mjs`（7 テスト）で expand / override / resolve を検証
 
 ### 挙動の変化
+
 - 脚の細分化が accepted でないジョブ（anomaly-t2 等）は、従来「脚なし」だったのが
   **LegL/LegR（legwear.png）が PSD に入る**（粗い脚 fallback）
 - 脚 accepted ジョブ（armbent / overlap / convert 等）は従来どおり Thigh/LowerLeg/Foot へ置換（PSD 構成不変）
 
 ### 検証
+
 - `npm test` 24/24 pass / `webui tsc --noEmit` exit 0
 - WebUI 実機表示: armbent（脚=自動:細分化 + 足:靴なし note）・anomaly-t2（脚=自動:粗い脚 + 細分化 disabled + 説明 note）を DOM テキストで確認
 
@@ -277,6 +291,7 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 ## 関節編集と candidate 再生成（Phase 2 完了 2026-09-03）
 
 ### 実装（feat: add joint position editing with candidate regeneration）
+
 - 関節編集 UI（WebUI ポーズパネル内）: 左腕/右腕/左脚/右脚のグループを切り替え、元画像（src_img）+ 対象レイヤー（handwear/legwear）上で
   肩・肘・手首・腰・膝・足首（COCO l_*/r_*・全12関節）を**ドラッグまたは数値入力**で調整できる
   - 調整済みの関節はオレンジ表示 + リストに「調整済み」表記
@@ -290,12 +305,14 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 - `GET /pose` が `jointEdits` を返し、フロントは landmarks + jointEdits をマージして表示（保存直後でも編集位置を確認できる）
 
 ### 検証
+
 - armbent で r_elbow を 529→500 に調整 → 保存 → 再生成:
   pose-landmarks の r_elbow が (500, 471.1) conf=1 に、rig-manifest の UpperArm_R/Forearm_R pixels が再分割されることを確認
   （検証後ジョブは復元済み・PSD ハッシュが元値 7dadbff0... と一致）
 - `npm test` 24/24 pass / `webui tsc --noEmit` exit 0
 
 ### 制約
+
 - 再生成は See-through venv（see-venv）の python で pose_split.py を実行（CPU DWPose 約2秒 + 画像処理）
 - joint-edits は pose_split 再実行（regenerate / finalize / repair）でのみ分割へ反映。WebUI rebuild 単体では反映しない（更新済み rig-manifest を参照）
 
@@ -307,6 +324,7 @@ Rig Assistant 本体はこのリポジトリに実装しない。PSD Maker 側�
 読める公開仕様として整備した。
 
 ### 実装（feat: formalize Rig Assistant output spec with JSON schemas）
+
 - **`docs/rig-assistant-output-spec.md`** を作成
   - 成果物への到達方法（`job.json` の `result` の相対パスを経由）
   - PSD レイヤー規約（粗い ArmL/LegL vs 細分化 target、layer-contract 順、Body 最前面）
@@ -323,6 +341,7 @@ Rig Assistant 本体はこのリポジトリに実装しない。PSD Maker 側�
     ジョブ本体の processed/pose が最新）
 
 ### 補足・制約
+
 - rig-manifest の `parent` は schemaVersion 1 の後期に追加。古いジョブ（armbent 等）の
   rig-manifest.json には無い場合がある。`repair` で pose_split を再実行すると最新形式になる
   （ドキュメントの互換性ノートに記載）
@@ -334,6 +353,7 @@ Rig Assistant 本体はこのリポジトリに実装しない。PSD Maker 側�
 See-through が mouth.png を空で生成する問題の、実用的な対処。
 
 ### 方針
+
 - **口の自動補完は実装しない**（品質を保証できないため）
   - See-through が口を分離できないケースでは mouth.png / mouth_close.png が揃って無く、
     補完に使える安全な材料が無い。顔（face.png）からの機械的な切り出しは唇・輪郭・陰影の
@@ -342,6 +362,7 @@ See-through が mouth.png を空で生成する問題の、実用的な対処。
     **既存 repair を利用した手動修復導線を完成**させた。
 
 ### 実装（fix: allow mouth.png replacement via repair --expressions）
+
 - **`scripts/inspect_layers.py` の `EXPRESSION_FILES` に `mouth.png` を追加**
   - 従来 `--expressions` で差し替えられたのは mouth_open / mouth_close / eye_close のみで、
     **肝心の mouth.png（live2d Mouth・anime25 mouth_close の基本レイヤー）が対象外**だった。
@@ -355,6 +376,7 @@ See-through が mouth.png を空で生成する問題の、実用的な対処。
     eye_close は任意）を具体的に案内
 
 ### 検証
+
 - anomaly-t2（mouth.png 可視ピクセル 0）の processed/layers に対して、
   口パーツを置いた `--expressions` で inspect_layers.py を実行
   - report の `expressionFiles: ["mouth.png"]`、出力 mouth.png の可視ピクセル 0 → 4800 を確認
@@ -364,22 +386,4 @@ See-through が mouth.png を空で生成する問題の、実用的な対処。
 
 NEXT ACTION: 4 Phase（脚の coarse/subdivided 切替・関節編集/candidate 再生成・Rig Assistant 出力仕様・mouth 空の修復導線）は全て完了。
 残タスクは 任意: 口 empty の完全自動化（See-through 品質改善 or 口パーツ自動生成の研究）、Tauri デスクトップアプリ化、
-Anime2.5 契約と 2.5D モーションビューは完全削除済み。残タスクは 任意: 口 empty の完全自動化（See-through 品質改善 or 口パーツ自動生成の研究）、Tauri デスクトップアプリ化。新規画像による GPU 回帰テストは当面行わない。
-## Anime2.5 契約・2.5D モーションビューの完全削除（2026-09-04）
-
-方針案A（口の画質検査も削除し、Live2D は口 empty 検出のみ維持）で実施。
-
-- **コア**: `configs/layer-map.json` / `loadLayerMap()` / `--contract anime25` /
-  `--preview-placeholders` / `requiredForProduction`・`override`・`placeholders` を削除。
-  `buildPsd` / `runQa` / `self-test` / WebUI の既定を Live2D に一本化
-- **QA**: `expressionRegistration` / `mouthArtworkQuality` / `productionExpressions` を削除し、
-  `productionReady = structuralPass`（必須レイヤーの missing / empty 検出を含む）に単純化
-- **WebUI**: Anime2.5 モーションビュー（rigger.js / anime25Rig / anime25Renderer /
-  psdMotionProfile）と 2.5D モーション UI を削除し、Live2D レイヤー編集 + ポーズ分割
-  パネルのビューに再構成。run-qa.mjs を Live2D 検証（一覧/必須/可視性/rebuild/ポーズなし/
-  モバイル）に書き換え
-- **口修復**: `--expressions` は mouth.png（Live2D Mouth）のみ対象に。口 empty は
-  productionReady=false のまま、repair での手動差し替え導線を維持（自動補完しない）
-- **テスト**: anime25 依存の口ネガティブ・プレースホルダ・from-psd 往復テストを削除/書き換え
-  （from-psd の live2d 往復は PSD レイヤー名→ソース名が復元できないため対象外）。
-  `npm test` 40/40 pass、`webui npm run qa` pass、`webui tsc` exit 0
+Anime2.5 契約の完全削除。新規画像による GPU 回帰テストは当面行わない。

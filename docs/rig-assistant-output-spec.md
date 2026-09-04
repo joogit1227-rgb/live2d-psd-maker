@@ -1,6 +1,6 @@
 # Rig Assistant 連携用 出力仕様
 
-Live2D4PSD Maker が生成する成果物を、**別プロジェクト（Rig Assistant 等）から
+Still2Rig PSD Maker が生成する成果物を、**別プロジェクト（Rig Assistant 等）から
 安定して読み取るための公開仕様**。
 
 - 対象: `finalize` / `repair` で生成される Live2D 契約（`--contract live2d`）ジョブ
@@ -44,7 +44,7 @@ Live2D4PSD Maker が生成する成果物を、**別プロジェクト（Rig Ass
 ### 粗いレイヤーと細分化レイヤー
 
 | 部位 | 粗い（元画像の1枚） | 細分化（accepted 時に置換） |
-|---|---|---|
+| --- | --- | --- |
 | 腕 | `ArmL` / `ArmR` | `UpperArm_{L,R}` / `Forearm_{L,R}` / `Hand_{L,R}` |
 | 脚 | `LegL` / `LegR` | `Thigh_{L,R}` / `LowerLeg_{L,R}` / `Foot_{L,R}`（Foot は任意） |
 
@@ -85,7 +85,7 @@ Live2D4PSD Maker が生成する成果物を、**別プロジェクト（Rig Ass
 ### フィールド
 
 | フィールド | 意味 |
-|---|---|
+| --- | --- |
 | `target` | 候補レイヤー名。PSD に入る場合のレイヤー名と一致。`<Part>_<CharacterSide>` |
 | `part` | 部位。`UpperArm` / `Forearm` / `Hand` / `Thigh` / `LowerLeg` / `Foot` |
 | `parent` | 親部位の `target`（同じ CharacterSide）。`null` = 肢の根元 |
@@ -99,10 +99,8 @@ Live2D4PSD Maker が生成する成果物を、**別プロジェクト（Rig Ass
 
 正面キャラの腕・脚チェーン:
 
-```
 UpperArm_{L,R} → Forearm_{L,R} → Hand_{L,R}
 Thigh_{L,R}    → LowerLeg_{L,R} → Foot_{L,R}
-```
 
 `parent` が指すのは**同じ `characterSide`** の親 part。Rig Assistant はこれを
 Live2D のデフォーマ／アートメッシュ階層の構築に使う。
@@ -110,7 +108,7 @@ Live2D のデフォーマ／アートメッシュ階層の構築に使う。
 ### quality の意味（Rig Assistant での扱い）
 
 | quality | 意味 | PSD の状態 | Rig Assistant の扱い |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | `accepted` | 分割が安全 | 細分化レイヤーが PSD に存在 | そのまま利用可 |
 | `low-confidence` | 分割はできたが低信頼 | PSD には無い（粗い Arm/Leg を使用） | デフォーマ分割には使わず、粗いレイヤーで補う |
 | `ambiguous` | 左右・部位の判定不能 | PSD には無い | 同上（手動での関節修正 → regenerate で再挑戦できる） |
@@ -195,5 +193,3 @@ for (const c of byQuality.accepted ?? []) {
   `part` と部位テーブルから補完すること。
 - 手動修正・override はジョブ固有の状態として `processed/pose/` に保存される。
   PSD だけを他環境へ移す場合は rig-manifest / pose-landmarks もセットで移すこと。
-
-
