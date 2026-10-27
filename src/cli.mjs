@@ -28,6 +28,8 @@ Usage:
   live2d4psd repair JOB [--from-psd FILE | --from-layers DIR] [--expressions DIR] [--layer-overrides DIR] [--jsonl]
   live2d4psd export JOB --to DIR [--psd-name NAME]
   live2d4psd split-lr JOB --layer NAME.png [--adopt|--reject]
+  live2d4psd arm-overlap JOB [--side R|L|both] [--completion-px 20] [--joint-preview raw|controlled]
+  live2d4psd arm-overlap-psd FILE --pose-job JOB [--side R|L|both] [--completion-px 20] [--joint-preview raw|controlled]
   live2d4psd align-expressions init|show|set [SESSION] [--source-dir PSD] [--part open|smile|angry|chin]
   live2d4psd verify-psd FILE [--expected-layers 34]
   live2d4psd export-expressions SESSION [--revision NUMBER]
@@ -558,6 +560,14 @@ export async function main(argv = process.argv.slice(2)) {
     print(exportJobArtifacts(positional[0], options), true);
   } else if (command === 'split-lr') {
     print(splitLr(positional[0], options), options.json);
+  } else if (command === 'arm-overlap-psd') {
+    if (!positional[0] || !options['pose-job']) throw new Error('Usage: live2d4psd arm-overlap-psd FILE --pose-job JOB [--side R|L|both] [--completion-px 20]');
+    const { armOverlapPsd } = await import('./armOverlap.mjs');
+    print(armOverlapPsd(positional[0], options), true);
+  } else if (command === 'arm-overlap') {
+    if (!positional[0]) throw new Error('Usage: live2d4psd arm-overlap JOB [--side R|L|both] [--completion-px 20]');
+    const { armOverlap } = await import('./armOverlap.mjs');
+    print(armOverlap(positional[0], options), true);
   } else if (command === 'repair-mouth-lines') {
     if (!positional[0]) throw new Error('Usage: live2d4psd repair-mouth-lines SESSION --from-revision REVISION --assets-dir DIR');
     const { repairMouthLines } = await import('./mouthLineRepair.mjs');
