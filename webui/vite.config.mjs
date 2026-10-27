@@ -9,6 +9,7 @@ import { normalizeJointEdits } from '../src/poseJoints.mjs';
 import { runQa } from '../src/qa.mjs';
 import { loadLayerContract, writeJson } from '../src/utils.mjs';
 import { localEnvironment } from '../src/local.mjs';
+import { alignmentMiddleware } from './alignmentServer.mjs';
 
 // 生成済み PSD の一覧・取得と、レイヤー編集の書き込み API を提供する Vite プラグイン。
 // サーバーは localhost 限定の開発/プレビュー専用（外部公開を想定しない）。
@@ -461,10 +462,12 @@ function generatedPsdPlugin() {
   return {
     name: 'live2d4psd-generated-psds',
     configureServer(server) {
+      server.middlewares.use(alignmentMiddleware);
       server.middlewares.use(layersEditorMiddleware);
       server.middlewares.use(generatedPsdMiddleware);
     },
     configurePreviewServer(server) {
+      server.middlewares.use(alignmentMiddleware);
       server.middlewares.use(layersEditorMiddleware);
       server.middlewares.use(generatedPsdMiddleware);
     },
@@ -473,4 +476,9 @@ function generatedPsdPlugin() {
 
 export default defineConfig({
   plugins: [generatedPsdPlugin()],
+  build: {
+    rollupOptions: {
+      input: { main: path.join(import.meta.dirname, 'index.html'), alignment: path.join(import.meta.dirname, 'alignment.html') },
+    },
+  },
 });

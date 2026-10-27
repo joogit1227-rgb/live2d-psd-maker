@@ -28,6 +28,13 @@ Usage:
   live2d4psd repair JOB [--from-psd FILE | --from-layers DIR] [--expressions DIR] [--layer-overrides DIR] [--jsonl]
   live2d4psd export JOB --to DIR [--psd-name NAME]
   live2d4psd split-lr JOB --layer NAME.png [--adopt|--reject]
+  live2d4psd align-expressions init|show|set [SESSION] [--source-dir PSD] [--part open|smile|angry|chin]
+  live2d4psd verify-psd FILE [--expected-layers 34]
+  live2d4psd export-expressions SESSION [--revision NUMBER]
+  live2d4psd restore-nose SESSION --from-export EXPORT --references-dir DIR --plan FILE
+  live2d4psd expression-variants SESSION --from-nose RUN --references-dir DIR --plan FILE
+  live2d4psd revise-mouths SESSION --from-set SET --references-dir DIR --plan FILE
+  live2d4psd repair-mouth-lines SESSION --from-revision REVISION --assets-dir DIR
   live2d4psd status [JOB] [--json]
   live2d4psd models status
   live2d4psd models download [--jsonl]
@@ -551,6 +558,47 @@ export async function main(argv = process.argv.slice(2)) {
     print(exportJobArtifacts(positional[0], options), true);
   } else if (command === 'split-lr') {
     print(splitLr(positional[0], options), options.json);
+  } else if (command === 'repair-mouth-lines') {
+    if (!positional[0]) throw new Error('Usage: live2d4psd repair-mouth-lines SESSION --from-revision REVISION --assets-dir DIR');
+    const { repairMouthLines } = await import('./mouthLineRepair.mjs');
+    const result = repairMouthLines(positional[0], { revisionId: options['from-revision'], assetsDir: options['assets-dir'] });
+    print(result, true);
+    if (!result.ok) process.exitCode = 1;
+  } else if (command === 'revise-mouths') {
+    if (!positional[0]) throw new Error('Usage: live2d4psd revise-mouths SESSION --from-set SET --references-dir DIR --plan FILE');
+    const { reviseMouths } = await import('./mouthRevision.mjs');
+    const result = reviseMouths(positional[0], { sourceSetId: options['from-set'], referenceDir: options['references-dir'], planFile: options.plan });
+    print(result, true);
+    if (!result.ok) process.exitCode = 1;
+  } else if (command === 'expression-variants') {
+    if (!positional[0]) throw new Error('Usage: live2d4psd expression-variants SESSION --from-nose RUN --references-dir DIR --plan FILE');
+    const { buildExpressionVariants } = await import('./expressionVariants.mjs');
+    const result = buildExpressionVariants(positional[0], { noseRunId: options['from-nose'], referenceDir: options['references-dir'], planFile: options.plan });
+    print(result, true);
+    if (!result.ok) process.exitCode = 1;
+  } else if (command === 'restore-nose') {
+    if (!positional[0]) throw new Error('Usage: live2d4psd restore-nose SESSION --from-export EXPORT --references-dir DIR --plan FILE');
+    const { restoreNose } = await import('./noseRestore.mjs');
+    const result = restoreNose(positional[0], { exportId: options['from-export'], referenceDir: options['references-dir'], planFile: options.plan });
+    print(result, true);
+    if (!result.ok) process.exitCode = 1;
+  } else if (command === 'export-expressions') {
+    if (!positional[0]) throw new Error('Usage: live2d4psd export-expressions SESSION [--revision NUMBER]');
+    const { exportExpressionPsd } = await import('./expressionPsd.mjs');
+    const revision = options.revision === undefined ? undefined : Number(options.revision);
+    if (revision !== undefined && (!Number.isInteger(revision) || revision < 0)) throw new Error('--revision は0以上の整数で指定してください。');
+    const result = exportExpressionPsd(positional[0], { expectedRevision: revision });
+    print(result, true);
+    if (!result.ok) process.exitCode = 1;
+  } else if (command === 'verify-psd') {
+    if (!positional[0]) throw new Error('Usage: live2d4psd verify-psd FILE [--expected-layers 34]');
+    const { verifyPsdRoundtrip } = await import('./psdRoundtrip.mjs');
+    const result = verifyPsdRoundtrip(positional[0], { expectedLayers: Number(options['expected-layers'] || 34) });
+    print(result, true);
+    if (!result.ok) process.exitCode = 1;
+  } else if (command === 'align-expressions') {
+    const { alignmentCommand } = await import('./expressionAlignment.mjs');
+    print(alignmentCommand(positional, options), true);
   } else if (command === 'status') {
     print(positional[0] ? loadJob(positional[0]).manifest : listJobs(), options.json);
   } else if (command === 'models') {

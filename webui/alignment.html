@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>口・あごの位置合わせ — Live2D4PSD</title>
+    <style>
+      :root { font-family: system-ui, sans-serif; color: #1d3044; background: #edf1f6; color-scheme: light; }
+      * { box-sizing: border-box; }
+      body { margin: 0; }
+      header { background: white; padding: 18px 24px; border-bottom: 1px solid #ced7e2; }
+      h1 { font-size: 23px; margin: 8px 0; }
+      p { margin: 8px 0; line-height: 1.6; }
+      a { color: #215f94; }
+      button, select, input { font: inherit; border: 1px solid #aab9c9; border-radius: 6px; padding: 9px; max-width: 100%; }
+      button { cursor: pointer; background: white; color: #204866; }
+      button:disabled { opacity: .5; cursor: default; }
+      #save { background: #215f94; color: white; }
+      .session-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+      #sessions { max-width: 600px; }
+      #source { overflow-wrap: anywhere; font-size: 12px; }
+      #status { min-height: 26px; color: #215f69; font-weight: 600; }
+      #status[data-error='true'] { color: #ae2727; }
+      main { display: grid; grid-template-columns: minmax(0, 1fr) 310px; gap: 22px; padding: 22px; max-width: 1500px; margin: auto; }
+      .canvases { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+      figure { margin: 0; min-width: 0; }
+      figcaption { margin: 0 0 10px; font-weight: 650; }
+      canvas { display: block; width: 100%; height: auto; aspect-ratio: 1; border: 1px solid #b3c1cf; border-radius: 12px; background: repeating-conic-gradient(#d5dce5 0 25%, #f5f7fa 0 50%) 50% / 22px 22px; }
+      #edited { touch-action: none; cursor: move; }
+      .note { font-size: 13px; color: #53677a; }
+      aside { padding: 18px; background: white; border: 1px solid #ced7e2; border-radius: 12px; }
+      aside label { display: grid; gap: 6px; margin-bottom: 15px; font-size: 14px; }
+      .check { display: flex; align-items: center; gap: 8px; }
+      .numbers { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+      .numbers input { min-width: 0; width: 100%; }
+      .buttons { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
+      #material, #location { overflow-wrap: anywhere; font-size: 12px; }
+      #comparison { display: block; width: min(100%, 960px); margin-top: 20px; border-radius: 10px; }
+      #history { padding-left: 22px; font-size: 12px; }
+      #workspace[hidden] { display: none; }
+      @media (max-width: 900px) { main { grid-template-columns: 1fr; padding: 14px; } aside { grid-row: 1; } }
+      @media (max-width: 540px) { .canvases { grid-template-columns: 1fr; } header { padding: 14px; } }
+    </style>
+  </head>
+  <body>
+    <header>
+      <a href="/">PSDレイヤー確認へ</a>
+      <h1>口・あごの位置合わせ</h1>
+      <p class="note">初期配置は通常口の位置と幅を参考にした目安です。顔を見ながら各素材を調整してください。</p>
+      <div class="session-row">
+        <label>保存データ <select id="sessions" aria-label="保存データ"><option value="">読込中…</option></select></label>
+        <button id="create" type="button">PSDフォルダから新しく読み込む</button>
+      </div>
+      <p id="source"></p>
+      <p id="validation" class="note"></p>
+      <details><summary>原本の重複と色の確認</summary><p id="source-notes" class="note"></p></details>
+      <p id="status" role="status" aria-live="polite">保存データを確認しています。</p>
+    </header>
+    <main id="workspace" hidden>
+      <section>
+        <div class="canvases">
+          <figure><figcaption>原本の通常口</figcaption><canvas id="original" width="600" height="600"></canvas></figure>
+          <figure><figcaption>調整中の顔</figcaption><canvas id="edited" width="600" height="600" tabindex="0" aria-label="素材をドラッグ、矢印キーで移動"></canvas></figure>
+        </div>
+        <p class="note">右の顔をドラッグすると選択中の素材だけ移動します。矢印キーは1px、Shift併用は0.1px。移動量は全身画像上のピクセルです。</p>
+        <label><input id="full" type="checkbox" /> 全身で確認</label>
+        <p class="note">保存済みの比較画像（原本・通常口・開いた口・笑い口・ぷんすか口・あご単体）</p>
+        <a id="comparison-link" target="_blank" rel="noreferrer"><img id="comparison" alt="保存済みの口とあごの比較画像" /></a>
+      </section>
+      <aside>
+        <label>調整する素材<select id="part"><option value="open">開いた口</option><option value="smile">笑い口</option><option value="angry">ぷんすか口</option><option value="chin">あごパーツ</option></select></label>
+        <p id="material"></p>
+        <div class="numbers">
+          <label>横移動 (px)<input id="dx" type="number" step="any" value="0" /></label>
+          <label>縦移動 (px)<input id="dy" type="number" step="any" value="0" /></label>
+          <label>倍率 (%)<input id="scale" type="number" step="any" min="5" max="2000" value="100" /></label>
+          <label>回転 (°)<input id="rotation" type="number" step="any" min="-180" max="180" value="0" /></label>
+        </div>
+        <p class="note">倍率は初期配置を100%とした均等拡大・縮小です。原本の画素は保管し、変換後の画像だけ再サンプリングします。</p>
+        <label>比較する口<select id="mouth"><option value="normal">原本の通常口</option><option value="open">開いた口</option><option value="smile">笑い口</option><option value="angry">ぷんすか口</option></select></label>
+        <label class="check"><input id="chin" type="checkbox" /> あごパーツを表示</label>
+        <p class="note">あごの用途・配置は未確認です。独立して位置を確認し、PSDには非表示で保持します。笑い口との連動は行いません。</p>
+        <div class="buttons"><button id="save" type="button">調整値を保存</button><button id="reload" type="button">保存値を再読込</button><button id="reset" type="button">選択素材を初期配置へ</button></div>
+        <p id="location"></p>
+        <details><summary>この画面で保存した履歴</summary><ol id="history"></ol></details>
+        <hr />
+        <p class="note">保存済みの比較画像で口の位置を確認してから出力してください。元34レイヤーを保持し、口3種類とあごをすべて非表示で追加します。</p>
+        <button id="export-psd" type="button">38レイヤーPSDを新規出力</button>
+        <div id="export-result" hidden>
+          <p id="export-status" class="note"></p>
+          <p><a id="export-download">検証済みPSDをダウンロード</a></p>
+          <p><a id="export-comparison" target="_blank" rel="noreferrer">出力PSDから作った比較画像</a></p>
+        </div>
+        <p class="note">Smile_Jawは独立した非表示レイヤーに保持します。笑顔口には連動しません。原本PSDと保存前の履歴を保持します。</p>
+      </aside>
+    </main>
+    <script type="module" src="/src/expressionAlignment.ts"></script>
+  </body>
+</html>
