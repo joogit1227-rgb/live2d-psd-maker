@@ -30,6 +30,14 @@ Usage:
   live2d4psd split-lr JOB --layer NAME.png [--adopt|--reject]
   live2d4psd arm-overlap JOB [--side R|L|both] [--completion-px 20] [--joint-preview raw|controlled]
   live2d4psd arm-overlap-psd FILE --pose-job JOB [--side R|L|both] [--completion-px 20] [--joint-preview raw|controlled]
+  live2d4psd export-arm-psd JOB --from-run RUN [--source-sha256 HASH]
+  live2d4psd rig-prepare FILE [--source-sha256 HASH]
+  live2d4psd rig-status [--endpoint http://127.0.0.1:23871/mcp]
+  live2d4psd rig-face prepare FILE --half-open PNG [--source-sha256 HASH]
+  live2d4psd rig-face inspect|apply|verify RUN [--stage eyes|normal-mouth|emotion-mouth] [--token-stdin]
+  live2d4psd rig-face export RUN --approve-normal-mouth [--provisional] [--token-stdin]
+  live2d4psd rig-face verify RUN --stage prepared
+  live2d4psd rig-face apply RUN --stage normal-mouth [--resume-from eyes]
   live2d4psd align-expressions init|show|set [SESSION] [--source-dir PSD] [--part open|smile|angry|chin]
   live2d4psd verify-psd FILE [--expected-layers 34]
   live2d4psd export-expressions SESSION [--revision NUMBER]
@@ -560,6 +568,21 @@ export async function main(argv = process.argv.slice(2)) {
     print(exportJobArtifacts(positional[0], options), true);
   } else if (command === 'split-lr') {
     print(splitLr(positional[0], options), options.json);
+  } else if (command === 'rig-face') {
+    const { rigFaceCommand } = await import('./rigFace.mjs');
+    print(await rigFaceCommand(positional, options), true);
+  } else if (command === 'rig-prepare') {
+    const { prepareRigInput } = await import('./rigPreparation.mjs');
+    print(prepareRigInput(positional[0], { expectedSourceSha256: options['source-sha256'] }), true);
+  } else if (command === 'rig-status') {
+    const { inspectPsd2Live } = await import('./psd2liveClient.mjs');
+    print(await inspectPsd2Live({ endpoint: options.endpoint }), true);
+  } else if (command === 'export-arm-psd') {
+    if (!positional[0] || !options['from-run']) throw new Error('Usage: live2d4psd export-arm-psd JOB --from-run RUN');
+    const { exportArmPsd } = await import('./armPsd.mjs');
+    const result = exportArmPsd(positional[0], { runId: options['from-run'], expectedSourceSha256: options['source-sha256'] });
+    print(result, true);
+    if (!result.ok) process.exitCode = 1;
   } else if (command === 'arm-overlap-psd') {
     if (!positional[0] || !options['pose-job']) throw new Error('Usage: live2d4psd arm-overlap-psd FILE --pose-job JOB [--side R|L|both] [--completion-px 20]');
     const { armOverlapPsd } = await import('./armOverlap.mjs');

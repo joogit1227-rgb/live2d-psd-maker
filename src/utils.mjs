@@ -90,7 +90,18 @@ export function parseOptions(argv) {
       continue;
     }
     const key = token.slice(2);
-    if (['json', 'adopt', 'reject', 'jsonl', 'group-offload'].includes(key)) {
+    if (
+      [
+        'json',
+        'adopt',
+        'reject',
+        'jsonl',
+        'group-offload',
+        'token-stdin',
+        'approve-normal-mouth',
+        'provisional',
+      ].includes(key)
+    ) {
       options[key] = true;
       continue;
     }

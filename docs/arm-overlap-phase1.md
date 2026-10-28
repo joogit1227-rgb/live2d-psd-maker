@@ -3,6 +3,9 @@
 分割済み腕PNGの切断面に、通常画像処理で重なり代を追加する評価専用CLIです。
 既存の分割・PSD生成・UI・採用状態は変更しません。AI推論やモデル取得は行いません。
 
+伸ばした腕の重なり代を独立レイヤーとして別PSDへ出力する処理は
+[腕のPSD候補出力](arm-psd-export.md)を参照してください。角度別マスクはPSDへ採用しません。
+
 ```sh
 npm run live2d4psd -- arm-overlap <job> --side R --completion-px 20
 ```
