@@ -12,6 +12,8 @@
       main { height: 100vh; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); background: radial-gradient(circle at 26% 18%, #c7d3e2, #e9eef5 62%); }
       .app-header { position: relative; z-index: 10; isolation: isolate; transform: translateZ(0); display: grid; grid-template-columns: 300px minmax(240px, 1fr) minmax(440px, 560px); gap: 24px; align-items: center; padding: 16px 24px; border-bottom: 1px solid #c3cedd; background: #ffffff; box-shadow: 0 12px 32px rgb(0 0 0 / 16%); }
       .brand-block { min-width: 0; }
+      .brand-links { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 4px 0 0; font-size: 12px; }
+      .brand-links a { color: #256090; }
       .brand-line { display: flex; gap: 9px; align-items: center; margin-bottom: 5px; }
       .label { color: #59657a; font-size: 11px; text-transform: uppercase; letter-spacing: .14em; }
       h1 { margin: 0; font-size: 22px; line-height: 1.2; white-space: nowrap; }
@@ -205,7 +207,10 @@
             <span class="label">Live2D4PSD Preview</span>
           </div>
           <h1>PSDレイヤー確認</h1>
-          <a href="/alignment.html" style="font-size:12px;color:#256090">口・あごの位置合わせ</a>
+          <p class="brand-links">
+            <a href="/alignment.html">口・あごの位置合わせ</a>
+            <a href="/hop.html">動きの確認</a>
+          </p>
           <p id="model-name">PSD未選択</p>
         </div>
 

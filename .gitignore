@@ -31,4 +31,14 @@ dist/
 *.local.*
 screenshots/
 videos/
+
+# 完成品フォルダ: 画像・PSD（個人素材）は追跡せず、manifest.json だけを共有する
+assets/final/*
+!assets/final/manifest.json
+
+# ローカルの元PSD・確認用の一時画像（個人素材なので共有しない）
+PSD/
+eye_psd_preview/
+*_debug.png
 Desktop.ini
+

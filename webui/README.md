@@ -71,6 +71,29 @@ No character artwork or sample PSD is included. Browser QA generates synthetic
 layers at runtime and stores fixtures under the ignored
 `.still2rig-psd/webui-qa/` directory.
 
+## Motion preview (hop)
+
+`npm run preview` also serves a "動きの確認" page (`/hop.html`, linked from the
+PSD preview header). It plays the frames rendered by PSD2Live for the `hop`
+motion and adds the application-side vertical lift from `src/hopLift.mjs` on
+every frame, so the difference between "model motion only" and "lifted" is
+visible in one screen.
+
+- Frames are read from `.still2rig-psd/motion-preview/<set>/` (`frames.json` +
+  `rig/*.png`, written at 60 fps by `render-hop-preview.mjs` in the ignored portable
+  folder; at 20 fps the fast parts stepped by more than 30 px per frame).
+  Override the location with `LIVE2D4PSD_HOP_PREVIEW_ROOT`.
+- `GET /api/hop-preview` lists sets; `GET /api/hop-preview/<set>/<file>.png`
+  serves frames. Both validate the set and file names and refuse anything
+  outside the set's `rig/` directory.
+- The "実際のアプリと同じように持ち上げる" checkbox adds the lift; clearing it
+  shows the model motion alone. When no set exists, the page hides the settings
+  panel and shows only the export guidance instead of disabled controls.
+- Browser QA: `npm run preview:qa:hop`. If the installed Playwright browser
+  revision differs from the pinned one, run it with `HOP_PREVIEW_QA_CHROMIUM` set
+  to a Chromium/Chrome executable, or point `PLAYWRIGHT_BROWSERS_PATH` at a
+  directory that already contains the expected revision.
+
 ---
 
 ## 日本語
@@ -95,6 +118,12 @@ npm run preview
 の編集、candidate再生成を行えます。
 
 2.5Dのモーション再生機能は含みません（旧 Anime2.5 モーションビューは削除済み）。
+ただしヘッダーの「動きの確認」（`/hop.html`）では、PSD2Live が書き出した `hop` のフレームを
+再生し、アプリ側の上下のずらし（`src/hopLift.mjs`）を足した見え方を確認できます。
+「実際のアプリと同じように持ち上げる」のチェックを外すと、ずらし無し（モデルの中の動きだけ）に
+なるので、跳ね方を同じ画面で見比べられます。フレームは毎秒60コマで書き出したものを使います
+（20コマでは速い区間が1コマ30px以上跳び、実機よりカクついて見えるため）。まだ書き出していない
+ときは設定を並べず、書き出し手順の案内だけを表示します。
 
 このプレビューはデスクトップブラウザ向けで、既定では`127.0.0.1`だけで待ち受けます。
 狭い画面でも読み込み導線は表示されますが、スマートフォンからの接続、タッチ操作、

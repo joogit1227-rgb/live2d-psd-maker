@@ -27,6 +27,7 @@ Usage:
   live2d4psd finalize JOB [--from-psd FILE | --from-layers DIR] [--expressions DIR] [--layer-overrides DIR] [--jsonl]
   live2d4psd repair JOB [--from-psd FILE | --from-layers DIR] [--expressions DIR] [--layer-overrides DIR] [--jsonl]
   live2d4psd export JOB --to DIR [--psd-name NAME]
+  live2d4psd publish-final [--to DIR] [--psd FILE] [--half-open PNG] [--mouth-dir DIR]
   live2d4psd split-lr JOB --layer NAME.png [--adopt|--reject]
   live2d4psd arm-overlap JOB [--side R|L|both] [--completion-px 20] [--joint-preview raw|controlled]
   live2d4psd arm-overlap-psd FILE --pose-job JOB [--side R|L|both] [--completion-px 20] [--joint-preview raw|controlled]
@@ -44,7 +45,11 @@ Usage:
   live2d4psd restore-nose SESSION --from-export EXPORT --references-dir DIR --plan FILE
   live2d4psd expression-variants SESSION --from-nose RUN --references-dir DIR --plan FILE
   live2d4psd revise-mouths SESSION --from-set SET --references-dir DIR --plan FILE
-  live2d4psd repair-mouth-lines SESSION --from-revision REVISION --assets-dir DIR
+  live2d4psd repair-mouth-lines SESSION --from-revision REVISION --assets-dir DIR [--publish]
+  live2d4psd motion catalog FILE --out FILE
+  live2d4psd motion build [--out DIR] [--parameters FILE] [--model3 FILE]
+  live2d4psd motion validate FILE|DIR... [--parameters FILE]
+  live2d4psd motion summary FILE|DIR... [--parameters FILE] [--samples 400]
   live2d4psd status [JOB] [--json]
   live2d4psd models status
   live2d4psd models download [--jsonl]
@@ -563,6 +568,9 @@ export async function main(argv = process.argv.slice(2)) {
   } else if (command === 'repair') {
     const result = repair(positional[0], options);
     if (!options['jsonl']) print(result, true);
+  } else if (command === 'publish-final') {
+    const { publishFinal } = await import('./finalAssets.mjs');
+    print(publishFinal(options), true);
   } else if (command === 'export') {
     if (!positional[0]) throw new Error('Usage: live2d4psd export JOB --to DIR [--psd-name NAME]');
     print(exportJobArtifacts(positional[0], options), true);
@@ -592,10 +600,22 @@ export async function main(argv = process.argv.slice(2)) {
     const { armOverlap } = await import('./armOverlap.mjs');
     print(armOverlap(positional[0], options), true);
   } else if (command === 'repair-mouth-lines') {
-    if (!positional[0]) throw new Error('Usage: live2d4psd repair-mouth-lines SESSION --from-revision REVISION --assets-dir DIR');
+    if (!positional[0]) throw new Error('Usage: live2d4psd repair-mouth-lines SESSION --from-revision REVISION --assets-dir DIR [--publish]');
     const { repairMouthLines } = await import('./mouthLineRepair.mjs');
     const result = repairMouthLines(positional[0], { revisionId: options['from-revision'], assetsDir: options['assets-dir'] });
-    print(result, true);
+    // 完成PSDができた直後に assets/final へ公開する（--publish 指定時のみ）。
+    // 公開に失敗しても、補修そのものの結果は失わない。
+    let publish = null;
+    if (options.publish && result.ok) {
+      const { publishFinal } = await import('./finalAssets.mjs');
+      try {
+        publish = publishFinal({});
+      } catch (error) {
+        publish = { ok: false, error: error instanceof Error ? error.message : String(error) };
+        console.error(`[publish] 完成品を公開できませんでした: ${publish.error}`);
+      }
+    }
+    print({ ...result, ...(publish ? { publish } : {}) }, true);
     if (!result.ok) process.exitCode = 1;
   } else if (command === 'revise-mouths') {
     if (!positional[0]) throw new Error('Usage: live2d4psd revise-mouths SESSION --from-set SET --references-dir DIR --plan FILE');
@@ -632,6 +652,14 @@ export async function main(argv = process.argv.slice(2)) {
   } else if (command === 'align-expressions') {
     const { alignmentCommand } = await import('./expressionAlignment.mjs');
     print(alignmentCommand(positional, options), true);
+  } else if (command === 'motion') {
+    // .motion3.json の生成・検証・数値確認。PSD2Live を起動していなくても動く。
+    const { motionCommand, formatMotionSummary } = await import('./motion3.mjs');
+    const result = motionCommand(positional, options);
+    // summary は目で追える表として出す（--json を付けたときだけ JSON）。
+    if (positional[0] === 'summary' && !options.json) print(formatMotionSummary(result));
+    else print(result, true);
+    if (!result.ok) process.exitCode = 1;
   } else if (command === 'status') {
     print(positional[0] ? loadJob(positional[0]).manifest : listJobs(), options.json);
   } else if (command === 'models') {

@@ -1,0 +1,92 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-10-30T04:57:54.618Z",
+  "note": "assets/final は完成品、.still2rig-psd は作業用です。この公開処理はコピーのみで、元ファイルは変更しません。",
+  "psd": {
+    "file": "assets/final/psd/character-final.psd",
+    "source": ".still2rig-psd/alignments/expressions-1793105912900-043470/mouth-line-repairs/mouth-lines-1793113951648-3ad2fc/character-eye-mouth-expressions-45layers-mouth-lines-repaired.psd",
+    "sourceSha256": "422405bb672dc926621937e32eb015287f8b8531fc698e559e6f8777c5535534",
+    "layerCount": 45,
+    "note": "口線補修済みの完成45層PSD",
+    "adoptedFrom": {
+      "command": "repair-mouth-lines",
+      "session": "expressions-1793105912900-043470",
+      "run": "mouth-lines-1793113951648-3ad2fc",
+      "layerCount": 45
+    }
+  },
+  "mouth": [
+    {
+      "part": "Mouth_Normal",
+      "file": "assets/final/mouth/Mouth_Normal.png",
+      "source": ".still2rig-psd/alignments/expressions-1793105912900-043470/mouth-line-repairs/mouth-lines-1793113951648-3ad2fc/repaired/Mouth_Normal.png",
+      "sourceSha256": "d44aa582779fdc24429e91cf5e402c98bd39430713e5b50b382c4369b9841e4f",
+      "note": "口線補修済み",
+      "evidence": {
+        "command": "repair-mouth-lines",
+        "session": "expressions-1793105912900-043470",
+        "run": "mouth-lines-1793113951648-3ad2fc",
+        "revision": "mouth-adjustment-1793112727278-f673b8"
+      }
+    },
+    {
+      "part": "Mouth_HalfOpen",
+      "file": "assets/final/mouth/Mouth_HalfOpen.png",
+      "source": ".still2rig-psd/mouth-half-open/half-open-1793160557045/final-v2/Mouth_HalfOpen-aligned.png",
+      "sourceSha256": "d60c9b85a21a9ee3dec4f2ab12924883aa0de007bedf22fbb8ba434ee8ee463b",
+      "rawSource": ".still2rig-psd/mouth-half-open/half-open-1793160557045/final-v2/Mouth_HalfOpen.png",
+      "note": "半開き口（selection.json で採用）",
+      "evidence": {
+        "command": "half-open",
+        "session": "half-open-1793160557045"
+      },
+      "selection": {
+        "selectedReviewDirectory": "final-v2",
+        "asset": "final-v2/Mouth_HalfOpen.png",
+        "alignedAsset": "final-v2/Mouth_HalfOpen-aligned.png",
+        "automaticallyAdopted": false
+      }
+    },
+    {
+      "part": "Mouth_Open",
+      "file": "assets/final/mouth/Mouth_Open.png",
+      "source": ".still2rig-psd/alignments/expressions-1793105912900-043470/mouth-line-repairs/mouth-lines-1793113951648-3ad2fc/character-eye-mouth-expressions-45layers-mouth-lines-repaired.psd",
+      "sourceLayer": "Mouth_Open",
+      "sourceSha256": "422405bb672dc926621937e32eb015287f8b8531fc698e559e6f8777c5535534",
+      "outputSha256": "d1eb075cc397d57cbe5b4aeb0238c92cd1db1d685eb0e6e64ddde14e35a08792",
+      "note": "完成PSDの Mouth_Open レイヤーから抽出",
+      "evidence": {
+        "command": "repair-mouth-lines",
+        "session": "expressions-1793105912900-043470",
+        "run": "mouth-lines-1793113951648-3ad2fc",
+        "layerCount": 45,
+        "layer": "Mouth_Open"
+      }
+    },
+    {
+      "part": "Mouth_Smile",
+      "file": "assets/final/mouth/Mouth_Smile.png",
+      "source": ".still2rig-psd/alignments/expressions-1793105912900-043470/mouth-line-repairs/mouth-lines-1793113951648-3ad2fc/repaired/Mouth_Smile.png",
+      "sourceSha256": "4355d48b3bdb9764ada064d29f801aa686021b07200d14984a3db2f56475f89b",
+      "note": "口線補修済み",
+      "evidence": {
+        "command": "repair-mouth-lines",
+        "session": "expressions-1793105912900-043470",
+        "run": "mouth-lines-1793113951648-3ad2fc",
+        "revision": "mouth-adjustment-1793112727278-f673b8"
+      }
+    },
+    {
+      "part": "Mouth_Punsuka",
+      "file": "assets/final/mouth/Mouth_Punsuka.png",
+      "source": ".still2rig-psd/alignments/expressions-1793105912900-043470/mouth-adjustments/mouth-adjustment-1793112727278-f673b8/aligned/Mouth_Punsuka.png",
+      "sourceSha256": "be99934be3761da71426279f2fc74c4ba0e8356854684727012cd6a2f32aa0fe",
+      "note": "見本に合わせて配置（口調整）",
+      "evidence": {
+        "command": "revise-mouths",
+        "session": "expressions-1793105912900-043470",
+        "revision": "mouth-adjustment-1793112727278-f673b8"
+      }
+    }
+  ]
+}

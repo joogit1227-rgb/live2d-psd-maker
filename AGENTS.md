@@ -45,6 +45,18 @@ Treat this folder as a future public repository.
   auto-filling it.
 - Body layers must remain behind neck and face in back-to-front PSD order.
 
+## Publishing final assets
+
+- `npm run live2d4psd -- publish-final` copies the adopted 45-layer character PSD
+  and the five mouth parts into `assets/final/` and writes
+  `assets/final/manifest.json` with their source paths, SHA-256 hashes, and the
+  evidence that made each file the adopted version.
+- Publishing is copy-only: never edit or move the working files under
+  `.still2rig-psd/` to make the published set match. Re-run `publish-final`
+  after the working evidence changes instead.
+- `assets/final/*` is ignored by Git except `assets/final/manifest.json`. Do not
+  add the PSD or PNGs to tracked files.
+
 ## Local PSD preview
 
 - Use `npm run preview` to inspect finalized PSDs. The built-in WebUI lists

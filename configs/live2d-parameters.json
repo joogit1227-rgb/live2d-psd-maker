@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "note": "現在のモデル（PSD2Live v3.6.7 の構造調査で確認した20パラメータ）の範囲です。別のモデルで使うときは `npm run live2d4psd -- motion catalog <structure-summary.json> --out <file>` で作り直してください。",
+  "parameters": [
+    { "id": "ParamAngleX", "min": -45, "max": 45, "default": 0 },
+    { "id": "ParamAngleY", "min": -30, "max": 30, "default": 0 },
+    { "id": "ParamAngleZ", "min": -30, "max": 30, "default": 0 },
+    { "id": "ParamBodyAngleX", "min": -10, "max": 10, "default": 0 },
+    { "id": "ParamBodyAngleY", "min": -10, "max": 10, "default": 0 },
+    { "id": "ParamBodyAngleZ", "min": -10, "max": 10, "default": 0 },
+    { "id": "ParamBodyLean", "min": -10, "max": 10, "default": 0 },
+    { "id": "ParamProportion", "min": -10, "max": 10, "default": 0 },
+    { "id": "ParamEyeLOpen", "min": 0, "max": 1, "default": 1 },
+    { "id": "ParamEyeROpen", "min": 0, "max": 1, "default": 1 },
+    { "id": "ParamEyeBallX", "min": -1, "max": 1, "default": 0 },
+    { "id": "ParamEyeBallY", "min": -1, "max": 1, "default": 0 },
+    { "id": "ParamEyeBallForm", "min": -1, "max": 1, "default": 0 },
+    { "id": "ParamBrowLY", "min": -1, "max": 1, "default": 0 },
+    { "id": "ParamBrowRY", "min": -1, "max": 1, "default": 0 },
+    { "id": "ParamMouthForm", "min": -1, "max": 1, "default": 0 },
+    { "id": "ParamMouthOpenY", "min": 0, "max": 1, "default": 0 },
+    { "id": "ParamBreath", "min": 0, "max": 1, "default": 0 },
+    { "id": "ParamHairFront", "min": -1, "max": 1, "default": 0 },
+    { "id": "ParamHairBack", "min": -1, "max": 1, "default": 0 }
+  ]
+}

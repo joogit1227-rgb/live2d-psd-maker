@@ -222,6 +222,8 @@ See [NOTICE.md](NOTICE.md) for third-party notices.
 - [Codex workflow](docs/codex-workflow.md)
 - [Architecture and provenance](docs/architecture.md)
 - [Understanding the generated PSD](docs/quality-gates.md)
+- [Motions (.motion3.json) generation and validation](docs/motion3.md)
+- [Arm rig A/B evaluation (not yet run)](docs/arm-rig-evaluation.md)
 - [Security, privacy, and consent](docs/security.md)
 - [Troubleshooting](docs/troubleshooting.md)
 - [Built-in PSD preview](webui/README.md)

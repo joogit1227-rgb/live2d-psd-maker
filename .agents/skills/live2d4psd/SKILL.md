@@ -49,6 +49,17 @@ opposite mouth state is preview art, not trustworthy production art. Confirm
 `productionReady=true` (structural QA, including required-layer empty detection)
 in the QA report before reporting the repair.
 
+## Publish the adopted final assets
+
+`npm run live2d4psd -- publish-final` copies the verified 45-layer character PSD
+and the five adopted mouth parts into `assets/final/` and records their source
+paths and SHA-256 hashes in `assets/final/manifest.json`. It never edits the
+working files. The mouth parts come from `selection.json`, the line-repaired
+PNGs, the mouth adjustment output, and the `Mouth_Open` layer of the finished
+PSD. Republish only when the working evidence changes, and report the published
+paths with the manifest hash. `assets/final/` is ignored by Git except
+`manifest.json`.
+
 ## Completion report
 
 Report the job id, input SHA-256, pinned See-through revision, PSD path and

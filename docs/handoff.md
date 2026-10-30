@@ -1,5 +1,137 @@
 ﻿# Handoff: 開発引き継ぎ資料
 
+> 2026-10-30 追加：**目（瞬き）と口（開閉）をリグに配線した。** PSD2Live 上で `ParamEyeLOpen`
+> と `ParamMouthOpenY` に不透明度キーを書き、`hop` に瞬きと「はっ」を戻した（`talk` の口パクも
+> そのまま動く）。動くパラメータは 12 → 14 個（`probe-parameter-effect.mjs`）。
+> **落とし穴は「PSD 由来の非表示レイヤーは描画されない」こと**で、閉じ目・開き口は
+> `layer_import_images` で表示レイヤーとして足し直した（元の非表示レイヤーは残置）。
+> 瞬きは `ParamEyeLOpen` だけで動く（開き目の絵が左右どちらにも両目ぶん入っているため
+> **ウインクは不可**。`ParamEyeROpen` のキーは削除済み）。口は 0.24 で閉じ口↔開き口が
+> 入れ替わる2状態。確認は `.still2rig-psd/motion-preview/hop` の `t0_483.png`（目を閉じた）と
+> `t0_750.png`（口を開けた）、`.still2rig-psd/_tmp/face-checks/states/` の A/B。
+> 手順・限界・落とし穴は `docs/mouth-lipsync.md`「実際に配線した手順」、見え方は
+> `docs/hop-motion.md`「目と口の配線」。配線済みの保存ファイルは
+> `.still2rig-psd/projects/face-wired-20261030.psd2live`（128MB・Git 対象外）、
+> 配線前の控えは `.still2rig-psd/projects/before-wiring-20261030.psd2live`。
+> 配線は `.still2rig-psd/psd2live-portable/wire-face.mjs` で何度でも再実行できる（冪等）。
+> `npm run check` 136件・`preview:build`・`preview:qa`・`preview:qa:hop`（70コマ）・
+> `preview:qa:alignment` はすべて成功。
+
+> 2026-10-30 追加：**「動きの確認」の見え方を実測し、口の動きを作り直した**。書き出した
+> フレームを測ったところ、着地の瞬きは現行リグでは**見た目が変わらない**（`ParamEyeLOpen` /
+> `ROpen` を 0 にして描いても目が開いたまま）ので、カーブは残してリグ配線待ちにしました。
+> 口は `ParamMouthOpenY` を 0.45 にすると閉じた口1枚のメッシュが伸びて**口の線がギザギザ**に
+> なるため、`hop` から口の開閉を外し、微笑み（`ParamMouthForm`）だけにしています。
+> 手はリグに腕パラメータが無いので体の伸縮に乗るだけ（左右の端が ±4% 動くだけ）で、ここが
+> 一番の違和感として残ります（`docs/arm-rig-evaluation.md`）。あわせてプレビューのフレームを
+> **毎秒20コマ → 毎秒60コマ（70コマ）** に増やしました（速い区間の1コマの移動が 31px → 15px。
+> 実機の毎フレーム補間と同じ見え方に近づく）。書き出しは
+> `.still2rig-psd/psd2live-portable/render-hop-preview.mjs`、顔の拡大 A/B は
+> `zoom-face-checks.mjs`。数値と再現手順は `docs/hop-motion.md` の「見え方の検証」。
+
+> 2026-10-30 追加：**「動きの確認」ページを WebUI に追加**した（`npm run preview` → `http://127.0.0.1:5173/hop.html`）。
+> PSD2Live で書き出した「モデルの中の動きだけ」のフレーム（`.still2rig-psd/motion-preview/hop/`、
+> 70コマ / 毎秒60コマ / 1099×1152）を読み、`src/hopLift.mjs` のずらしを**毎コマ足して**再生します。
+> チェックを外すとずらし無しになるので、跳ね方の違いを同じ画面で見比べられます。
+> サーバー側は `webui/hopPreviewServer.mjs`（`/api/hop-preview`。セット名・画像名を検証し、
+> 置き場の外は読まない）、画面は `webui/src/hopPreview.ts`。テストは `test/hop-preview.test.mjs`（5件）、
+> 実機確認は `npm run preview:qa:hop`（Playwright。API一覧・置き場外の遮断・ずらし有無で絵が変わること・
+> 再生で時間が進むこと・狭い画面ではみ出さないこと）。
+> 絵がまだ書き出されていないときは、押せない設定を並べずに書き出し手順の案内だけを出します
+> （一覧の読み込み自体に失敗したときは、同じ案内の見出しの下に理由を表示）。
+> これで**ずらしの見え方は PSD2Live 無しでも確認できる**ようになりましたが、Tauri アプリ側の
+> 描画面と配線は未着手のままです（`desktop-app/src/main.js` に描画処理はありません）。
+
+> 2026-10-30 追加：**ジャンプの案A（アプリ側で上下にずらす）を実装**した。`hop` の経過秒を渡すと
+> ずらし量を返す `src/hopLift.mjs`（`hopOffsetPx` / `hopOffsetDisplayPx` / `hopCameraRect`）を追加し、
+> テストは `test/hop-lift.test.mjs`（8件）。**しゃがむ間に足が宙に浮く問題**（`ParamBodyLean` が体の
+> 中央を縮めるため沈み込みで足元が +18px 上がる）も、姿勢で浮く量を実測して引き算することで解消した
+> （ずらし量 = 浮いてほしい高さ − 姿勢で浮く量。沈み込みでは −19px と下へ押す）。浮いている間の
+> 高さは放物線（重力と同じ形）にしてある。実描画での確認: ずらし量の設計差は最大 0.6px、浮きの
+> 設計差は最大 1.8px、着地・沈み込みの足元は床から −1〜+4px（旧 12〜19px の浮き）、
+> 頂点では 70px 浮き、頭頂はフレーム上端から最小 10px。比較GIF・数値は
+> `.still2rig-psd/_tmp/preview/hop-lift/`（`hop-lift.gif` / `hop-lift-side-by-side.gif` /
+> `hop-lift-compare.png` / `hop-lift-metrics.json`）。詳細と再現手順は `docs/hop-motion.md`。
+> アプリ（Tauri 側）にはまだ配線していないので、モデルを描く画面ができたら
+> `model.y = baseY - hopOffsetDisplayPx(t, { displayHeight })` を毎フレーム適用する。
+> リグに `ParamBodyMoveY` を足す案Bは将来の選択肢として `docs/hop-motion.md` に残した。
+
+> 2026-10-30 追加：**ジャンプ（上下の動き）の可否を実測**し、`hop`（その場で弾む）を
+> `src/motionDefinitions.mjs` に追加した。現行モデルには全レイヤーを平行移動する
+> パラメータが無く、上に動かせるのは最大 13px（`ParamBreath`=1 で頭が13px上がる、
+> `ParamBodyAngleY`=+10 で10px）だけなので、**足が浮くジャンプはモデル内では作れない**
+> （脚を曲げるパラメータも無い）。`hop` は「沈む→伸び上がる」の伸縮（頭頂が
+> 下57px〜上24px、足は床から離れない）で弾みを表現し、`motion build` / `motion validate`
+> は pass。実測表、アプリ側で浮かせる案（推奨・リグ変更なし）、リグに `ParamBodyMoveY` を
+> 足す案、比較GIFは `docs/hop-motion.md`。
+
+> 2026-10-30 追記（前項の訂正）：`assets/final/psd/character-final.psd`（45層）は**顔だけでなく
+> 全身・腕5分割・脚4分割・口パーツ5枚・目表情パーツ4枚まで入っている**ことが分かった。前髪の黒い筋と
+> 口のにじみは34層版（`character-fullbody-v1`）だけに出る欠陥で、画質も45層が上。よってアプリの
+> 第一候補は45層、34層版は予備に格下げする。**口パクは45層なら素材が揃っており、リグの配線
+> （`ParamMouthOpenY` → 口3枚の入れ替え）だけで実現できる**（`docs/mouth-lipsync.md`）。
+> 比較画像は `.still2rig-psd/adopted/model-compare/`。45層モデルは腕5分割なので、
+> 腕を振る用途（バイバイ／ぶらぶら）もこの1本で足りる。
+
+> 2026-10-30 追記：`mesh-avatar-studio` のバスト変種（口4・目3）から、**口と目のパーツを
+> 差分で切り出せた**（`.still2rig-psd/adopted/parts-v2/`、1280キャンバスPNG 6枚）。
+> 元レンダーと45層PSDは **1:1（拡大縮小なし、瞳の位置が dx=350, dy=0 で一致）**、
+> 肌色の差分は 0 なので継ぎ目なく重なる。既存の `Mouth_Open` は同レンダーの `mouth_a` と
+> 同じ絵で、新規に増えるのは `Mouth_A_Half`（丸い小開き）と `Mouth_I`（い）。
+> 目は `Eye_Closed` / `Eye_Half` / `Eye_Smile` が取れ、**瞬き・ウインクのリグ修正に使える**。
+> 手順と実測は `docs/mouth-lipsync.md`「口のバリエーション画像」。元画像のパスは
+> 追跡ファイルには書いていない（`extract_parts.py --source <フォルダ>` で再生成）。
+
+> 2026-10-30 追加：アプリ表示用の**全身モデルを確定**（`character-fullbody-v1`）。
+> `.still2rig-psd/adopted/fullbody-v1/` に PSD（34層・sha256 `39c23c82…`、ジョブ `pink-sport-1` の
+> 出力と完全一致）・QAレポート・姿勢プレビュー・`adoption.json` をまとめた。採用理由は
+> 「バイバイ／ぶらぶら＝腕を動かす用途」で腕5分割が必要なこと、アプリの表示が600px以下なので
+> 顔の粗さが実害にならないこと。腕パーツは隣接部が43〜50%重なっているため、肩-40°・肘-60°で
+> 手が頭の横に来ても隙間が開かない（`arm-pose-check.py` で確認、600/400/250px で目視も確認）。
+> 制約は、口が18x8pxで表情が作れない・目が左右未分割でウインク不可・腕は服より背面・
+> 肩50°以上で袖が二重、の4点。`publish-final` は45層顔モデル専用のため使用せず、
+> `assets/final/` は上書きしていない。詳細と再現手順は `docs/adopted-fullbody-model.md`。
+
+> 2026-10-30 追加：同じ入力画像のバストアップ切り抜き（500x500・`.still2rig-psd/sources/crop-b-500x500.png`）で
+> `bustup-b` を実行（22分29秒 / sha256 `bce41410…`）。口が 18x8px から **94x27px**、目・眉・まつ毛が約3倍、
+> 鼻も取得できた（19層・`productionReady=true`）。一方で切り抜きのため脚レイヤーは無く、腕も DWPose の
+> 候補が low-confidence / ambiguous で粗い `ArmL` / `ArmR` のみ（全身版 `pink-sport-1` は腕5分割・脚4分割
+> すべて accepted）。1280 正方形キャンバスでは「全身」と「使える口」は両立しない
+> （口幅 ≒ 0.1〜0.18 × キャンバス上の頭高）ため、両立には非正方形キャンバス出力の対応が必要。
+> 当面は全身版と上半身版の2本立てで運用する。
+> PSD をレイヤー合成して検証：`Mouth` を隠すと口元の暗い画素が 238→0 になり、口が独立レイヤーとして
+> 完全に分離できている（全身版は 18x8px で線の大半が分離時に欠落）。なお `processed/layers/reconstruction.png`
+> は See-through 側の参考合成で、口が点線状に見えるが PSD 本体は連続した口の線を保っている。
+> 品質判断は `reconstruction.png` ではなく PSD のレイヤー合成で行うこと。
+
+> 2026-10-30 追加：1枚絵（630x1513 RGBA）で local の通し実行を再確認（`pink-sport-1`）。
+> 入力 sha256 `93943f0a…`・固定リビジョン `7f139bb2…` を照合済み、実行 1471.9 秒
+> （RTX 5060 Ti / 1280px / 30 steps / group-offload なし、VRAM ピーク約 15.7GB）。
+> 出力 `output/pink-sport-1.psd`（sha256 `39c23c82…`）は 34 層で `structuralPass=true` /
+> `productionReady=true`。ただし頭部が 1280 キャンバス上で 165x176px のため、口レイヤーは
+> 18x8px（48px）しかなく、口パターン差し替えには足りない。目（白目・虹彩・まつ毛・眉）は
+> 左右分割まで残っており瞬きは成立、鼻は空で optional として除外。顔レイヤー上端に髪の色が
+> 薄く乗るため、顔を大きく動かす用途では目視確認が要る。全身 1 枚では顔パーツの実効解像度が
+> 足りないので、表情用途はバストアップ入力か `repair --expressions` の併用を前提にする。
+
+> 2026-10-30 追加：See-through の venv 依存の向き先を修正。`live2d-common` / `live2d-annotators` の
+> editable install が別ドライブにある複製（同一リビジョン・同一ハッシュ）を指していたため、本リポジトリの
+> `.still2rig-psd/see-through` を指すように貼り直した（`pip install -e --no-deps --no-build-isolation`）。
+> 依存パッケージの増減はなし、`doctor` の `localSeeThrough` はリビジョン一致のまま ok。旧設定は
+> `.still2rig-psd/_venv-editable-backup/` に退避。なお推論経路（`inference_psd.py`）は `annotators` を
+> 読み込まないため、body parsing / SAM2 / mmdet の各 tier は未導入のまま（不要）。
+
+> 2026-10-30 追加：完成品を `assets/final/` へ集約する仕組みを実装（`publish-final`）。
+> 検証済みの口線補修実行（`ok:true`・45層）と `selection.json` の採用版から、`psd/character-final.psd` と
+> 口パーツ5枚（Normal / HalfOpen / Open / Smile / Punsuka）をコピーし、`manifest.json` に由来パス・
+> SHA-256・採用根拠を残す。元ファイルは変更しない。`Mouth_Open` は完成PSDのレイヤーから抽出する。
+> `repair-mouth-lines ... --publish` で補修成功直後の自動公開も可能（既定はオフ）。`assets/final/*` は
+> Git 追跡外で `manifest.json` だけを共有する。テスト5件追加、`npm run check` は122件成功。
+
+> 2026-10-30 追加：`.motion3.json` の生成・検証・数値確認（`motion build|validate|summary|catalog`）を実装。PSD2Live 不要で動く。
+> 現行モデルの20パラメータだけで7モーション（うなずき・首ふり・ウィンク・考え中・びっくり・照れる・呼吸ループ）を生成し、全件検証OK。
+> 腕パラメータが無いため「バイバイ」は未作成。詳細は `docs/motion3.md`。テスト16件追加、`node --test test/motion3.test.mjs` は16/16成功。
+> 腕リグのA/B評価は PSD2Live 未起動・トークン未取得のため未実施（`docs/arm-rig-evaluation.md`）。
 > 2026-10-28 追加：`rig-face` で46レイヤー準備、MCP操作確認、通常目の左右分割と3表情・左右瞬き、通常口の形状補間と40コマHTMLを実装。
 > 現在は通常口のユーザー確認待ち。目の縁の角張りも要目視確認。感情口・225姿勢・CMO3・Cubism保存再読込は未実施。
 > 元45枚と初期合成はag-psdとpsd-toolsで一致。目の派生処理は目以外一致、目の合成差は各色1以内。
@@ -35,6 +167,7 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 - **Rig Assistant 連携用の出力仕様**（`docs/rig-assistant-output-spec.md` + `configs/schemas/*.schema.json`。PSD / rig-manifest / pose-landmarks / joint-edits と parent・characterSide・手動修正の読み取り契約を定義）
 - 口・閉じ目修復（`repair --expressions` / `--layer-overrides`。mouth.png の空レイヤーも `--expressions` で差し替え可能）
 - WebUI レイヤー編集（表示/非表示・順序・単独表示・必須チェック・元画像比較・PSD再生成）
+- WebUI **動きの確認**（`webui/hop.html`。PSD2Live で書き出した `hop` のフレームに、アプリ側の上下のずらし `src/hopLift.mjs` を毎コマ足して再生・比較）
 - QA ゲート（`productionReady` は構造+表情登録の自動判定）
 
 ## 使用技術
@@ -63,6 +196,10 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 
 - `npm run preview` で `127.0.0.1` にローカル起動（Vite dev server）
 - レイヤー編集パネル（`webui/src/layerEditor.ts`）+ 書き込み API（`webui/vite.config.mjs`）
+- 動きの確認ページ（`webui/hop.html` + `webui/src/hopPreview.ts` + `webui/hopPreviewServer.mjs`）
+  - `.still2rig-psd/motion-preview/<セット名>/` の `frames.json` と `rig/*.png` を読み、`/api/hop-preview` で一覧・画像を返す
+  - 上下のずらしはブラウザ側で `hopOffsetPx` / `hopOffsetDisplayPx` を使って毎コマ足す（アプリと同じ計算）
+  - QA: `npm run preview:qa:hop`（`webui/scripts/run-hop-preview-qa.mjs`）
 - Anime2.5 モーションビュー（`rigger.js` / `anime25Renderer.ts`）も残存
   - **注意**: Anime2.5 モーションビューは Live2D 命名の PSD を表示できない。Live2D PSD はレイヤー編集で確認する
 - Playwright QA: `npm run qa --workspace @live2d4psd/webui`（全35チェック合格）
@@ -398,6 +535,59 @@ See-through が mouth.png を空で生成する問題の、実用的な対処。
 
 ---
 
-NEXT ACTION: 4 Phase（脚の coarse/subdivided 切替・関節編集/candidate 再生成・Rig Assistant 出力仕様・mouth 空の修復導線）は全て完了。
-残タスクは 任意: 口 empty の完全自動化（See-through 品質改善 or 口パーツ自動生成の研究）、Tauri デスクトップアプリ化、
-Anime2.5 契約の完全削除。新規画像による GPU 回帰テストは当面行わない。
+NEXT ACTION: 2026-10-30 時点（PSD2Live 実機確認まで完了）。
+
+### 実機確認の結果（2026-10-30）
+
+PSD2Live ポータブル v3.6.7 へ MCP で接続し、45層PSDの取り込み → モーション7本の登録 →
+moc3 / model3.json 出力 → 描画確認まで通した。手順・ハンドル仕様・実測値は
+`docs/motion3.md` の「PSD2Live での実機確認」にまとめた。
+
+- 出力: `.still2rig-psd/cubism/20261030-035248z/`（`moc3` / `model3.json` / テクスチャ5枚 /
+  `physics3.json` / `cdi3.json` / `cmo3` / `can3` / モーション7本）
+- 数値検証: 登録した7クリップは元の `.motion3.json` と最大差 3e-5 で一致（`verify-motions.mjs`）
+- 見た目: ポーズ比較シート5枚と、Cubism ランタイムのモーション描画7枚
+  （`.still2rig-psd/psd2live-audits/review-20261030-035417z/`）、GIF 7本
+  （`.still2rig-psd/motions/verify/preview/20261030-035248z/`）
+- 判明した品質問題（`probe-parameter-effect.mjs` のハッシュ比較で確定）:
+  - `ParamEyeLOpen` / `ParamEyeROpen` は閉じ目メッシュにキーがあるが、`Eye_Sleep_L/R` が
+    非表示で開き目も不透明のままなので、瞬き・ウィンクが実機で見えない
+    → **2026-10-30 に `ParamEyeLOpen` で解決**（`docs/mouth-lipsync.md`）
+  - `ParamBrowLY` / `ParamBrowRY` は consumer が空で眉が動かない（未着手）
+  - `ParamEyeBallX/Y` / `ParamEyeBallForm` も描画に反映されない（未着手）
+  - 首・体・口・呼吸・髪は意図どおり動く（口は 2026-10-30 に閉じ↔開きの入れ替えも追加）
+
+NEXT ACTION:
+1. ~~目のリグ修正~~ **完了（2026-10-30）**: `ParamEyeLOpen` で開き目 6枚（EyeWhite/Eye/Eyelash ×左右）と
+   閉じ目（`Eye_Closed.png` を取り込んだレイヤー）が入れ替わる。`probe-parameter-effect.mjs` で
+   「変化あり」、`hop` のフレーム `t0_483.png` で目が閉じることを確認。**ただし片目ずつ（ウインク）は
+   不可**（開き目の絵が左右どちらにも両目ぶん入っている）。ウインクが必要なら `docs/rig-face.md` の
+   46層PSD（左右分割の目）で PSD から作り直す。手順は `docs/mouth-lipsync.md`「実際に配線した手順」。
+2. 眉のリグ修正: `ParamBrowLY/RY` に EyebrowL/R のメッシュ（またはワープ）を結び、
+   同じプローブで「変化あり」にする。**目・口の配線で分かった手順（非表示レイヤーは描画されない →
+   見えるレイヤーとして取り込む → 不透明度キーで入れ替える）がそのまま使える。**
+3. 腕リグのA/B評価（`docs/arm-rig-evaluation.md`）: PSD2Live の起動とトークンの手順は
+   `docs/motion3.md` の「PSD2Live での実機確認」に記載。案A（既存45層）と案B（腕3分割）を
+   同じ判定基準で比較する。45層モデルは既に腕5分割（`Shoulder/UpperArm/Elbow/Forearm/Hand` ×左右、
+   隣接部の重なり43〜46%）なので、案Aはそのまま評価できる。34層の `character-fullbody-v1`
+   （`.still2rig-psd/adopted/fullbody-v1/`、`docs/adopted-fullbody-model.md`）は予備。
+4. ~~口パク~~ **完了（2026-10-30）**: `ParamMouthOpenY` が 0.24 を境に閉じ口↔開き口を入れ替える。
+   `talk` の口パクと `hop` の「はっ」が動く。開き口は `assets/final/mouth/Mouth_Open.png` を
+   表示レイヤーとして取り込んだもの（非表示レイヤーは描画されないため）。
+   **段階を増やしたい場合は `.still2rig-psd/adopted/parts-v2/character-final-parts.psd`（51層）に
+   `Mouth_A_Half`（丸い小開き）と `Mouth_I`（い）が非表示レイヤーとして入っている**ので、
+   同じ方法で取り込めば3段階にできる（現状は2状態）。
+5. 腕パラメータができたら `src/motionDefinitions.mjs` に「バイバイ」を追加し、
+   `motion build` → `motion validate` → `import-motions.mjs` → GIF で確認する。
+6. ジャンプ: 案A（アプリ側で上下にずらす）は実装済み（`src/hopLift.mjs`、`docs/hop-motion.md`）。
+   WebUI には**確認用の描画面**を追加済み（`webui/hop.html`、`npm run preview` →
+   「動きの確認」）。フレームは毎秒60コマで書き出した70コマを使う
+   （`.still2rig-psd/psd2live-portable/render-hop-preview.mjs`）。残っているのは**アプリ側への配線だけ**で、
+   モデルを描く画面で毎フレーム `model.y = baseY - hopOffsetDisplayPx(t, { displayHeight })` を適用する。
+   ただし Tauri アプリ（`desktop-app/`）にはまだモデルを描く画面自体が無いので、
+   配線はその画面の実装後になる（先に WebUI の合成ビューを Live2D モデルへ広げるのが早い）。
+   モデル内で完結させたい場合のみ、リグに `ParamBodyMoveY` を足す案Bへ進む。
+   `hop` モーション自体は追加済みで、そのまま使える。
+7. それ以外の残タスクは 任意: 口 empty の完全自動化、Tauri デスクトップアプリ化、
+   Anime2.5 契約の完全削除。
+完了判定は `npm test` と `self-test` を通すこと。新規画像による GPU 回帰テストは当面行わない。

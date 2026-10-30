@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>動きの確認 — Live2D4PSD</title>
+    <style>
+      :root { color-scheme: light; font-family: Inter, ui-sans-serif, system-ui, sans-serif; }
+      * { box-sizing: border-box; }
+      body { margin: 0; min-height: 100vh; background: #eef1f6; color: #1f2637; }
+      header { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between;
+        padding: 16px 24px; background: #ffffff; border-bottom: 1px solid #c3cedd; box-shadow: 0 10px 26px rgb(0 0 0 / 10%); }
+      h1 { margin: 0; font-size: 21px; }
+      .lead { margin: 6px 0 0; max-width: 720px; color: #4d586c; font-size: 12px; line-height: 1.6; }
+      .nav-link { padding: 9px 14px; color: #10324a; background: #dff3ff; border-radius: 8px; font-size: 12px; font-weight: 700;
+        text-decoration: none; white-space: nowrap; }
+      .nav-link:hover { background: #c3ebff; }
+      main { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 20px; align-items: start;
+        max-width: 1200px; margin: 0 auto; padding: 22px; }
+      #stage-wrap { display: grid; gap: 10px; justify-items: center; }
+      #stage { width: min(520px, 100%); height: auto; aspect-ratio: 1099 / 1152;
+        background: repeating-conic-gradient(#dde4ee 0 25%, #f2f5fa 0 50%) 50% / 22px 22px;
+        border: 1px solid #59657a; border-radius: 16px; box-shadow: 0 18px 42px rgb(0 0 0 / 22%); }
+      #status { margin: 0; color: #3d4a5e; font-size: 12px; }
+      #set-note { margin: 0; max-width: 560px; color: #5b6779; font-size: 11px; line-height: 1.6; text-align: center; }
+      .panel { display: grid; gap: 14px; padding: 18px; background: #ffffff; border: 1px solid #ccd6e2; border-radius: 14px;
+        box-shadow: 0 12px 28px rgb(0 0 0 / 10%); }
+      .panel h2 { margin: 0; font-size: 14px; letter-spacing: .02em; }
+      label { display: grid; gap: 6px; font-size: 12px; font-weight: 700; color: #384558; }
+      select, input[type='range'] { width: 100%; font: inherit; }
+      select { padding: 9px 10px; color: #1f2637; background: #fbfdff; border: 1px solid #c3cedd; border-radius: 8px; font-size: 12px; }
+      .check { display: flex; gap: 8px; align-items: center; font-size: 12px; }
+      .check input { width: 16px; height: 16px; }
+      #read-mode { margin: 0; color: #1f5f86; font-size: 12px; font-weight: 700; }
+      dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 12px; margin: 0; font-size: 12px; }
+      dt { color: #566274; }
+      dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 700; }
+      .buttons { display: flex; gap: 8px; }
+      button { flex: 1; padding: 10px 12px; color: #0e2536; background: #9bdcff; border: 0; border-radius: 9px;
+        font: 700 12px/1.2 inherit; cursor: pointer; }
+      button:hover { background: #bce9ff; }
+      button:disabled, select:disabled { opacity: .55; cursor: default; }
+      button[aria-pressed='true'] { background: #ffd479; }
+      .hint { margin: 0; color: #5b6779; font-size: 11px; line-height: 1.65; }
+      #empty { grid-column: 1 / -1; max-width: 620px; margin: 10px auto; padding: 22px; background: #fff7e2; border: 1px solid #e5c98a; border-radius: 14px; font-size: 12px; line-height: 1.8; }
+      #empty h2 { margin: 0 0 10px; font-size: 16px; }
+      #empty ol { margin: 8px 0 0; padding-left: 20px; }
+      #empty code { background: #ffffff; border: 1px solid #e0d3b4; border-radius: 5px; padding: 1px 5px; font-size: 11px; }
+      [hidden] { display: none !important; }
+      @media (max-width: 880px) { main { grid-template-columns: minmax(0, 1fr); padding: 16px; } }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div>
+        <h1>動きの確認</h1>
+        <p class="lead">
+          出来上がったモデルが「その場で弾む」動きをしたときの見え方を確かめられます。
+          チェックを外すとモデルの中の動きだけになるので、持ち上げた場合と見比べられます。
+        </p>
+      </div>
+      <a class="nav-link" href="/index.html">PSD の確認へ</a>
+    </header>
+    <main>
+      <section id="stage-wrap" hidden aria-label="動きの表示">
+        <canvas id="stage" width="1099" height="1152"></canvas>
+        <p id="status" role="status" aria-live="polite">読み込んでいます…</p>
+        <p id="set-note"></p>
+      </section>
+
+      <aside id="panel" class="panel">
+        <h2>見かたの設定</h2>
+        <label>動きの種類
+          <select id="preview-set" aria-label="動きの種類"></select>
+        </label>
+        <label class="check"><input id="lift" type="checkbox" checked /> 実際のアプリと同じように持ち上げる</label>
+        <p id="read-mode">モデルの中の動きだけです</p>
+        <label>時間
+          <input id="time" type="range" min="0" max="1.15" step="0.01" value="0" aria-label="時間" />
+        </label>
+        <dl>
+          <dt>時間</dt><dd id="read-time">0.00 秒</dd>
+          <dt>足が床から浮く高さ</dt><dd id="read-air">0px</dd>
+          <dt>上下のずらし</dt><dd id="read-offset">0px</dd>
+        </dl>
+        <div class="buttons">
+          <button id="play" type="button" aria-pressed="false">再生</button>
+          <button id="reset" type="button">最初に戻す</button>
+        </div>
+        <details>
+          <summary class="hint">この画面について</summary>
+          <p class="hint">
+            絵は、モデルの中の動きだけを1コマずつ書き出したものです。上下の持ち上げは
+            この画面が毎コマ計算して足しています（アプリと同じ計算）。足元と破線（床）の
+            すき間が、実際に浮いている高さになります。
+          </p>
+        </details>
+      </aside>
+
+      <section id="empty" hidden>
+        <h2>確認できる動きがまだありません</h2>
+        <p id="empty-lead">
+          この画面で見られるのは、モデル編集ツール（PSD2Live）で「動きの絵」を書き出したときだけです。
+          書き出した絵は、この画面を開き直すと自動で出てきます。
+        </p>
+        <details>
+          <summary>書き出しの手順（開発者向け）</summary>
+          <ol>
+            <li>モデルを PSD2Live に取り込み、<code>hop</code> のモーションを登録します。</li>
+            <li><code>node .still2rig-psd/psd2live-portable/render-hop-lift.mjs &lt;hop.motion3.json&gt;</code> を実行します。</li>
+            <li><code>.still2rig-psd/motion-preview/hop/</code> に <code>frames.json</code> と <code>rig/</code> ができます。</li>
+            <li>このページを再読み込みします。</li>
+          </ol>
+        </details>
+      </section>
+    </main>
+    <script type="module" src="/src/hopPreview.ts"></script>
+  </body>
+</html>

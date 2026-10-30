@@ -10,7 +10,8 @@
     "build": "npm run typecheck && vite build",
     "preview": "vite preview --host 127.0.0.1",
     "qa": "node scripts/run-qa.mjs",
-    "qa:alignment": "node scripts/run-alignment-qa.mjs"
+    "qa:alignment": "node scripts/run-alignment-qa.mjs",
+    "qa:hop": "node scripts/run-hop-preview-qa.mjs"
   },
   "engines": {
     "node": ">=20.19.0"

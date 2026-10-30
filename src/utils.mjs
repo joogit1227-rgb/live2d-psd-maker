@@ -100,6 +100,7 @@ export function parseOptions(argv) {
         'token-stdin',
         'approve-normal-mouth',
         'provisional',
+        'publish',
       ].includes(key)
     ) {
       options[key] = true;

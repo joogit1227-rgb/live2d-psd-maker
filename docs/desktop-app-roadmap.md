@@ -244,6 +244,14 @@ Tauri → 同梱Node → 既存CLI → Python → PSD生成 が実際に動作�
 5. STEP 4（モデル管理・初回セットアップ）
 6. STEP 5（Windows/NVIDIA Release）
 
+## 今後（未着手）
+
+- **アプリ内でのプレビュー**: 現状の `desktop-app/` は「PSD を作る」画面だけで、モデルを描く画面が無い
+  （`src/main.js` に描画処理は無い）。WebUI には「動きの確認」ページ
+  （`webui/hop.html`、`docs/hop-motion.md`）があるので、まずその描画部分を Live2D の合成ビューへ広げ、
+  その後アプリへ移植する。ジャンプの上下のずらし（`src/hopLift.mjs`）はこの画面に載せる。
+- 参照: `docs/handoff.md` の NEXT ACTION 6。
+
 ## コミット方針
 
 STEP ごとに Git コミットを分ける（コミットメッセージ案）:
