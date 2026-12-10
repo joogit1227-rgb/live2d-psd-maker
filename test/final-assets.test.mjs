@@ -61,6 +61,34 @@ function addHalfOpen(root, { session, aligned = [91, 92, 93, 255] }) {
   return { folder, raw, alignedFile };
 }
 
+// `part add`（服の層を足す）の出力を作る。report.json の source が「元になったPSD」。
+function addClothingRun(root, { folder = 'step1-sleeve', name = 'OverShirtSleeveL', source, layerCount = 46 }) {
+  const dir = path.join(root, 'clothing', folder);
+  fs.mkdirSync(dir, { recursive: true });
+  const layers = [];
+  for (let index = 0; index < layerCount - 1; index += 1) {
+    layers.push({ name: `Layer_${index}`, left: 0, top: 0, imageData: pixels(2, 2, [0, 0, 0, 0]) });
+  }
+  layers.push({ name: 'Mouth_Open', left: 0, top: 0, imageData: pixels(4, 4, [12, 34, 56, 255]) });
+  const psdFile = path.join(dir, `character-${name.toLowerCase()}.psd`);
+  fs.writeFileSync(psdFile, writePsdBuffer(
+    { width: 4, height: 4, children: layers, imageData: pixels(4, 4, [0, 0, 0, 0]) },
+    { generateThumbnail: false, trimImageData: false },
+  ));
+  writeJson(path.join(dir, 'report.json'), {
+    ok: true,
+    name,
+    after: 'Topwear',
+    source: relativeProjectPath(source),
+    psd: relativeProjectPath(psdFile),
+    layerCount,
+    checks: { layerCountExact: true, originalLayersExact: true, addedOnce: true },
+    structuralQa: { structuralPass: true, checks: {} },
+    overlapsFacePixels: 0,
+  });
+  return { folder: dir, psdFile };
+}
+
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(STATE_ROOT, 'test-final-assets-'));
   t.after(() => {
@@ -161,4 +189,67 @@ test('mouth parts can be overridden with an explicit folder', (t) => {
     sha256File(path.join(folder, 'Mouth_Open.png')),
   );
   assert.equal(result.warnings.length, 0);
+});
+test('a verified clothing part becomes the published PSD instead of the 45-layer base', (t) => {
+  const data = fixture(t);
+  const clothing = addClothingRun(data.root, { source: data.repair.psdFile });
+  const result = publishFinalAssets({ stateRoot: data.root, destRoot: data.destRoot });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.warnings.length, 0);
+  assert.equal(
+    sha256File(path.join(data.destRoot, 'psd', 'character-final.psd')),
+    sha256File(clothing.psdFile),
+  );
+  const manifest = readJson(path.join(data.destRoot, 'manifest.json'));
+  assert.equal(manifest.psd.layerCount, 46);
+  assert.equal(manifest.psd.adoptedFrom.command, 'part add');
+  assert.equal(manifest.psd.adoptedFrom.part, 'OverShirtSleeveL');
+  assert.deepEqual(manifest.psd.adoptedFrom.addedParts, ['OverShirtSleeveL']);
+  assert.equal(manifest.psd.adoptedFrom.originalLayersExact, true);
+  assert.equal(manifest.psd.adoptedFrom.structuralPass, true);
+  assert.deepEqual(manifest.psd.adoptedFrom.base, {
+    command: 'repair-mouth-lines',
+    session: 'session-fixture',
+    run: 'run-fixture',
+    layerCount: 45,
+  });
+  // 口パーツは口線補修の出力のまま（服を足しても口の画素は変わらない）。
+  const normal = manifest.mouth.find((entry) => entry.part === 'Mouth_Normal');
+  assert.equal(normal.source, relativeProjectPath(path.join(data.repair.folder, 'repaired', 'Mouth_Normal.png')));
+  const open = manifest.mouth.find((entry) => entry.part === 'Mouth_Open');
+  assert.equal(open.source, relativeProjectPath(clothing.psdFile));
+  assert.equal(open.sourceLayer, 'Mouth_Open');
+});
+
+test('clothing parts built on a different PSD are not adopted automatically', (t) => {
+  const data = fixture(t);
+  const stranger = path.join(data.root, 'elsewhere', 'character-other.psd');
+  fs.mkdirSync(path.dirname(stranger), { recursive: true });
+  fs.copyFileSync(data.repair.psdFile, stranger);
+  addClothingRun(data.root, { source: stranger });
+
+  publishFinalAssets({ stateRoot: data.root, destRoot: data.destRoot });
+  const manifest = readJson(path.join(data.destRoot, 'manifest.json'));
+  assert.equal(manifest.psd.layerCount, 45);
+  assert.equal(manifest.psd.adoptedFrom.command, 'repair-mouth-lines');
+});
+
+test('an explicitly chosen clothing PSD borrows the newest mouth parts and says so', (t) => {
+  const data = fixture(t);
+  const clothing = addClothingRun(data.root, { source: data.repair.psdFile });
+  const sources = resolveFinalSources({ stateRoot: data.root, psdFile: clothing.psdFile });
+  const result = publishFinalAssets({ stateRoot: data.root, destRoot: data.destRoot, sources });
+
+  assert.equal(result.warnings.length, 1);
+  assert.match(result.warnings[0], /口パーツ/);
+  assert.equal(
+    sha256File(path.join(data.destRoot, 'psd', 'character-final.psd')),
+    sha256File(clothing.psdFile),
+  );
+  const manifest = readJson(path.join(data.destRoot, 'manifest.json'));
+  assert.equal(manifest.psd.layerCount, 46);
+  assert.equal(manifest.psd.adoptedFrom.command, 'publish-final');
+  assert.equal(manifest.psd.adoptedFrom.part, 'OverShirtSleeveL');
+  assert.equal(manifest.psd.adoptedFrom.report, relativeProjectPath(path.join(clothing.folder, 'report.json')));
 });

@@ -247,10 +247,11 @@ Tauri → 同梱Node → 既存CLI → Python → PSD生成 が実際に動作�
 ## 今後（未着手）
 
 - **アプリ内でのプレビュー**: 現状の `desktop-app/` は「PSD を作る」画面だけで、モデルを描く画面が無い
-  （`src/main.js` に描画処理は無い）。WebUI には「動きの確認」ページ
-  （`webui/hop.html`、`docs/hop-motion.md`）があるので、まずその描画部分を Live2D の合成ビューへ広げ、
-  その後アプリへ移植する。ジャンプの上下のずらし（`src/hopLift.mjs`）はこの画面に載せる。
-- 参照: `docs/handoff.md` の NEXT ACTION 6。
+  （`src/main.js` に描画処理は無い）。WebUI には「動きの確認」（`webui/hop.html`）と
+  「モデルの見た目」（`webui/model.html`。完成 PSD のレイヤーを重ね、`src/hopLift.mjs` の
+  上下のずらしをアプリと同じ計算で適用）があるので、`webui/src/modelPreview.ts` の描画手順
+  （レイヤーを1枚に重ねる → その絵をずらして描く）をそのままアプリへ移植する。
+  参照: `docs/handoff.md` の NEXT ACTION 6、`docs/hop-motion.md`「モデルの見た目ページ」。
 
 ## コミット方針
 

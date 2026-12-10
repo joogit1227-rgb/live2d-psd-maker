@@ -22,6 +22,7 @@ earlier group.
 | 2 | `Bottomwear`, `LegL`, `LegR` | Legs and the lower garment stay behind the torso. |
 | 3 | `ArmL`, `ArmR` (or subdivided `UpperArm_*`/`Forearm_*`/`Hand_*`) | Arms stay behind the shirt and shoulder openings. |
 | 4 | `Topwear` | Covers the inner edge of side-positioned arms. |
+| 4b | `OverShirtSleeveL`, `OverShirtSleeveR`, `OverShirtBody` (only when an over-garment is added) | Worn over the shirt and behind the neck; the sleeves stay in front of the arms. |
 | 5 | `Neck` | Appears over the body and clothing but under the face. |
 | 6 | `Face` | Provides the base for all facial features. |
 | 7 | `EyeWhite*`, `Eye*`, `Eyelash*`, `Eyebrow*`, `Nose`, `Mouth` | Facial features remain over the face base. |

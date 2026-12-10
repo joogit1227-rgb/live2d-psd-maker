@@ -11,6 +11,7 @@ import { loadLayerContract, writeJson } from '../src/utils.mjs';
 import { localEnvironment } from '../src/local.mjs';
 import { alignmentMiddleware } from './alignmentServer.mjs';
 import { hopPreviewMiddleware } from './hopPreviewServer.mjs';
+import { modelPreviewMiddleware } from './modelPreviewServer.mjs';
 
 // 生成済み PSD の一覧・取得と、レイヤー編集の書き込み API を提供する Vite プラグイン。
 // サーバーは localhost 限定の開発/プレビュー専用（外部公開を想定しない）。
@@ -463,12 +464,14 @@ function generatedPsdPlugin() {
   return {
     name: 'live2d4psd-generated-psds',
     configureServer(server) {
+      server.middlewares.use(modelPreviewMiddleware());
       server.middlewares.use(hopPreviewMiddleware());
       server.middlewares.use(alignmentMiddleware);
       server.middlewares.use(layersEditorMiddleware);
       server.middlewares.use(generatedPsdMiddleware);
     },
     configurePreviewServer(server) {
+      server.middlewares.use(modelPreviewMiddleware());
       server.middlewares.use(hopPreviewMiddleware());
       server.middlewares.use(alignmentMiddleware);
       server.middlewares.use(layersEditorMiddleware);
@@ -485,6 +488,7 @@ export default defineConfig({
         main: path.join(import.meta.dirname, 'index.html'),
         alignment: path.join(import.meta.dirname, 'alignment.html'),
         hop: path.join(import.meta.dirname, 'hop.html'),
+        model: path.join(import.meta.dirname, 'model.html'),
       },
     },
   },

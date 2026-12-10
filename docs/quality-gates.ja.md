@@ -21,6 +21,7 @@ Live2D契約は奥から手前の順に合成します。表の後ろにある�
 | 2 | `Bottomwear`, `LegL`, `LegR` | 脚と下半身の服を胴体より後ろに置くため。 |
 | 3 | `ArmL`, `ArmR`（または細分化 `UpperArm_*`/`Forearm_*`/`Hand_*`） | 腕を服と肩口より後ろに置くため。 |
 | 4 | `Topwear` | 横にある腕の内側を服で覆うため。 |
+| 4b | `OverShirtSleeveL`, `OverShirtSleeveR`, `OverShirtBody`（上に着る服を足したときだけ） | Tシャツの上・首の後ろに着せるため。袖は腕より手前。 |
 | 5 | `Neck` | 身体と服より手前、顔より後ろに置くため。 |
 | 6 | `Face` | 顔パーツの土台にするため。 |
 | 7 | `EyeWhite*`, `Eye*`, `Eyelash*`, `Eyebrow*`, `Nose`, `Mouth` | 目・鼻・口を顔の上に表示するため。 |

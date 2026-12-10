@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "description": "Live2D Cubism レイヤー契約。source は See-through の出力レイヤー名。LR分割候補（-l/-r サフィックス）があれば優先し、無ければ単一レイヤーを使う。脚は粗い LegL/LegR（legwear.png）を層に持ち、pose_split の細分化（Thigh/LowerLeg/Foot）が accepted のとき src/psd.mjs の expandPoseContract が LegL/LegR を置換する。",
+  "description": "Live2D Cubism レイヤー契約。source は See-through の出力レイヤー名。LR分割候補（-l/-r サフィックス）があれば優先し、無ければ単一レイヤーを使う。脚は粗い LegL/LegR（legwear.png）を層に持ち、pose_split の細分化（Thigh/LowerLeg/Foot）が accepted のとき src/psd.mjs の expandPoseContract が LegL/LegR を置換する。OverShirt* は「上に着る服」を足すときだけ使う任意の層（Topwear と Neck の間＝Tシャツの上・首の後ろ）で、See-through の出力には無いため通常のビルドでは作られない（docs/clothing-layers.md）。",
   "layers": [
     { "target": "BackHair", "sources": ["back hair.png"], "required": false },
     { "target": "Bottomwear", "sources": ["bottomwear.png"], "required": false },
@@ -9,6 +9,9 @@
     { "target": "ArmL", "sources": ["handwear-l.png", "handwear.png"], "required": false },
     { "target": "ArmR", "sources": ["handwear-r.png", "handwear.png"], "required": false },
     { "target": "Topwear", "sources": ["topwear.png"], "required": false },
+    { "target": "OverShirtSleeveL", "sources": ["overshirtsleevel.png"], "required": false },
+    { "target": "OverShirtSleeveR", "sources": ["overshirtsleever.png"], "required": false },
+    { "target": "OverShirtBody", "sources": ["overshirtbody.png"], "required": false },
     { "target": "Neck", "sources": ["neck.png"], "required": false },
     { "target": "EarL", "sources": ["ears-l.png", "ears.png"], "required": false },
     { "target": "EarR", "sources": ["ears-r.png", "ears.png"], "required": false },

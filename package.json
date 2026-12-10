@@ -16,7 +16,8 @@
     "preview:build": "npm run build --workspace @live2d4psd/webui",
     "preview:qa": "npm run qa --workspace @live2d4psd/webui",
     "preview:qa:alignment": "npm run qa:alignment --workspace @live2d4psd/webui",
-    "preview:qa:hop": "npm run qa:hop --workspace @live2d4psd/webui"
+    "preview:qa:hop": "npm run qa:hop --workspace @live2d4psd/webui",
+    "preview:qa:model": "npm run qa:model --workspace @live2d4psd/webui"
   },
   "engines": {
     "node": ">=20.19.0"

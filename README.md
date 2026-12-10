@@ -191,6 +191,27 @@ The original layer is kept. Candidates live under `processed/layer-splits/`;
 picks them up), and `--reject` removes both the candidates and any adopted
 copies.
 
+A garment can be added on top of a finished PSD without rerunning See-through.
+`part ref` exports a white-backed underlay, a guide overlay (bust-sway rect,
+sleeve end, body centre) and the isolated garment layer to trace over; `part add`
+inserts the transparent PNG immediately in front of `Topwear` and verifies that
+every existing layer, the ICC profile and the input PSD are unchanged:
+
+```bash
+npm run live2d4psd -- part ref assets/final/psd/character-final.psd --out .still2rig-psd/clothing/ref
+npm run live2d4psd -- part add assets/final/psd/character-final.psd --png path/to/OverShirt.png --name OverShirt --scale 0.47 --offset 375,186
+```
+
+The PNG keeps a transparent background and is inserted as a canvas-sized layer. If
+the artwork was not drawn on the 1280×1280 canvas (or does not line up with the
+body), pass `--scale N` and `--offset X,Y` and the image is resampled into place
+before insertion; `report.json` records the applied transform. `report.json` also
+records the artwork bounds, how many pixels overlap the face, and structural QA.
+Pass `--placeholder` instead of `--png` to dry-run the wiring with a tinted copy of
+the existing garment. Sleeves need three layers (`OverShirtBody` /
+`OverShirtSleeveL` / `OverShirtSleeveR`) because the arms sit behind the clothing;
+see `docs/clothing-layers.md`.
+
 `repair` reuses the verified local result without rerunning See-through. It backs
 up the current PSD and reports under the ignored job directory, rebuilds in an
 isolated repair directory, runs structural QA, and replaces the previewed PSD

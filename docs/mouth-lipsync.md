@@ -21,7 +21,8 @@ PSD2Live 上で目（瞬き）と口（開閉）の不透明度キーを書き�
 ### 配線前の状態（記録）
 
 - 閉じ・半開き・開きの3種が `assets/final/mouth/` と
-  `assets/final/psd/character-final.psd`（45層）に入っています。
+  `assets/final/psd/character-final.psd` に入っています（2026-10-31 以降は上着の3層を足した48層。
+  口の5層はそのまま）。
 - しかし自動リグでは `ParamMouthOpenY` が**閉じた口1枚のメッシュ**にしか繋がっておらず、
   値を動かしても閉じた口の線が上下に伸びるだけでした（`docs/motion3.md` の実機確認表）。
 - 目も同様で、`ParamEyeLOpen` / `ROpen` を 0 にしても目は開いたままでした

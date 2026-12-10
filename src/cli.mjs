@@ -29,6 +29,8 @@ Usage:
   live2d4psd export JOB --to DIR [--psd-name NAME]
   live2d4psd publish-final [--to DIR] [--psd FILE] [--half-open PNG] [--mouth-dir DIR]
   live2d4psd split-lr JOB --layer NAME.png [--adopt|--reject]
+  live2d4psd part ref FILE --out DIR [--layer Topwear]
+  live2d4psd part add FILE --name NAME [--png FILE | --placeholder] [--after Topwear] [--scale N] [--offset X,Y] [--out DIR]
   live2d4psd arm-overlap JOB [--side R|L|both] [--completion-px 20] [--joint-preview raw|controlled]
   live2d4psd arm-overlap-psd FILE --pose-job JOB [--side R|L|both] [--completion-px 20] [--joint-preview raw|controlled]
   live2d4psd export-arm-psd JOB --from-run RUN [--source-sha256 HASH]
@@ -576,6 +578,30 @@ export async function main(argv = process.argv.slice(2)) {
     print(exportJobArtifacts(positional[0], options), true);
   } else if (command === 'split-lr') {
     print(splitLr(positional[0], options), options.json);
+  } else if (command === 'part') {
+    // 上に着る服を1枚足すための入口（docs/clothing-layers.md）。
+    const { addClothingPart, exportClothingReference } = await import('./clothingParts.mjs');
+    if (positional[0] === 'ref') {
+      if (!positional[1]) throw new Error('Usage: live2d4psd part ref FILE --out DIR [--layer Topwear]');
+      print(exportClothingReference(positional[1], { out: options.out, layer: options.layer }), true);
+    } else if (positional[0] === 'add') {
+      if (!positional[1] || !options.name) {
+        throw new Error('Usage: live2d4psd part add FILE --name NAME [--png FILE | --placeholder] [--after Topwear] [--scale N] [--offset X,Y] [--out DIR]');
+      }
+      const result = addClothingPart(positional[1], {
+        png: options.png,
+        name: options.name,
+        after: options.after,
+        out: options.out,
+        placeholder: Boolean(options.placeholder),
+        scale: options.scale,
+        offset: options.offset,
+      });
+      print(result, true);
+      if (!result.ok) process.exitCode = 1;
+    } else {
+      throw new Error('Usage: live2d4psd part ref|add ...');
+    }
   } else if (command === 'rig-face') {
     const { rigFaceCommand } = await import('./rigFace.mjs');
     print(await rigFaceCommand(positional, options), true);

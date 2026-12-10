@@ -66,6 +66,8 @@ status [JOB] / self-test / doctor
 - レイヤー編集: 一覧・表示/非表示・順序変更・単独表示・必須チェック・元画像比較・PSD再生成
 - 書き込み API（`webui/vite.config.mjs`）: `GET/POST /api/jobs/...`（layers / visibility / order / rebuild / source）
 - Anime2.5 モーションビュー（`rigger.js` / `anime25Renderer.ts`）も残存（Live2D 命名 PSD はレイヤー編集で確認）
+- 動きの確認（`webui/hop.html` + `webui/hopPreviewServer.mjs`）: PSD2Live で書き出した `hop` のフレームに、アプリ側の上下のずらし（`src/hopLift.mjs`）を毎コマ足して再生
+- モデルの見た目（`webui/model.html` + `webui/modelPreviewServer.mjs`）: 完成 PSD（`assets/final/psd/*.psd`）のレイヤーを重ねて表示し、同じ上下のずらしをアプリと同じ計算で試せる（PSD2Live 不要）
 
 ### 7. 重要な設計判断
 - Colab / Go は完全削除（フェーズ2）

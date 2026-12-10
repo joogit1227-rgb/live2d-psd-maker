@@ -1,18 +1,32 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-10-30T04:57:54.618Z",
+  "generatedAt": "2026-10-31T09:27:41.351Z",
   "note": "assets/final は完成品、.still2rig-psd は作業用です。この公開処理はコピーのみで、元ファイルは変更しません。",
   "psd": {
     "file": "assets/final/psd/character-final.psd",
-    "source": ".still2rig-psd/alignments/expressions-1793105912900-043470/mouth-line-repairs/mouth-lines-1793113951648-3ad2fc/character-eye-mouth-expressions-45layers-mouth-lines-repaired.psd",
-    "sourceSha256": "422405bb672dc926621937e32eb015287f8b8531fc698e559e6f8777c5535534",
-    "layerCount": 45,
-    "note": "口線補修済みの完成45層PSD",
+    "source": ".still2rig-psd/clothing/overshirt-clip/psd/step3-body/character-overshirtbody.psd",
+    "sourceSha256": "0cba243aa9cdec7008bf3e5cd266c96eabd6d4255ad2aab8a985bf2766fa1358",
+    "layerCount": 48,
+    "note": "服の層を足した48層PSD",
     "adoptedFrom": {
-      "command": "repair-mouth-lines",
-      "session": "expressions-1793105912900-043470",
-      "run": "mouth-lines-1793113951648-3ad2fc",
-      "layerCount": 45
+      "command": "part add",
+      "report": ".still2rig-psd/clothing/overshirt-clip/psd/step3-body/report.json",
+      "part": "OverShirtBody",
+      "layerCount": 48,
+      "originalLayersExact": true,
+      "structuralPass": true,
+      "overlapsFacePixels": 0,
+      "addedParts": [
+        "OverShirtSleeveL",
+        "OverShirtSleeveR",
+        "OverShirtBody"
+      ],
+      "base": {
+        "command": "repair-mouth-lines",
+        "session": "expressions-1793105912900-043470",
+        "run": "mouth-lines-1793113951648-3ad2fc",
+        "layerCount": 45
+      }
     }
   },
   "mouth": [
@@ -50,16 +64,30 @@
     {
       "part": "Mouth_Open",
       "file": "assets/final/mouth/Mouth_Open.png",
-      "source": ".still2rig-psd/alignments/expressions-1793105912900-043470/mouth-line-repairs/mouth-lines-1793113951648-3ad2fc/character-eye-mouth-expressions-45layers-mouth-lines-repaired.psd",
+      "source": ".still2rig-psd/clothing/overshirt-clip/psd/step3-body/character-overshirtbody.psd",
       "sourceLayer": "Mouth_Open",
-      "sourceSha256": "422405bb672dc926621937e32eb015287f8b8531fc698e559e6f8777c5535534",
+      "sourceSha256": "0cba243aa9cdec7008bf3e5cd266c96eabd6d4255ad2aab8a985bf2766fa1358",
       "outputSha256": "d1eb075cc397d57cbe5b4aeb0238c92cd1db1d685eb0e6e64ddde14e35a08792",
       "note": "完成PSDの Mouth_Open レイヤーから抽出",
       "evidence": {
-        "command": "repair-mouth-lines",
-        "session": "expressions-1793105912900-043470",
-        "run": "mouth-lines-1793113951648-3ad2fc",
-        "layerCount": 45,
+        "command": "part add",
+        "report": ".still2rig-psd/clothing/overshirt-clip/psd/step3-body/report.json",
+        "part": "OverShirtBody",
+        "layerCount": 48,
+        "originalLayersExact": true,
+        "structuralPass": true,
+        "overlapsFacePixels": 0,
+        "addedParts": [
+          "OverShirtSleeveL",
+          "OverShirtSleeveR",
+          "OverShirtBody"
+        ],
+        "base": {
+          "command": "repair-mouth-lines",
+          "session": "expressions-1793105912900-043470",
+          "run": "mouth-lines-1793113951648-3ad2fc",
+          "layerCount": 45
+        },
         "layer": "Mouth_Open"
       }
     },

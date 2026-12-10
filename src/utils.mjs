@@ -101,6 +101,7 @@ export function parseOptions(argv) {
         'approve-normal-mouth',
         'provisional',
         'publish',
+        'placeholder',
       ].includes(key)
     ) {
       options[key] = true;

@@ -94,6 +94,38 @@ visible in one screen.
   to a Chromium/Chrome executable, or point `PLAYWRIGHT_BROWSERS_PATH` at a
   directory that already contains the expected revision.
 
+## Model appearance (`/model.html`)
+
+The header also links a "モデルの見た目" page (`/model.html`). It reads the
+finalized PSDs in `assets/final/psd/*.psd` (written by
+`npm run live2d4psd -- publish-final`) and stacks their visible layers into one
+composite image, so the finished model can be checked without PSD2Live or a
+token. Override the folder with `LIVE2D4PSD_MODEL_PSD_ROOT`.
+
+- `GET /api/model-preview` lists models, `GET /api/model-preview/<model>`
+  returns the visible layers back to front with their canvas position and
+  opacity, and `GET /api/model-preview/<model>/layers/<n>.png` serves each layer
+  cropped to its visible pixels. Model names are the PSD file names; anything
+  outside the folder is refused.
+- The same `hopOffsetPx` / `hopOffsetDisplayPx` lift as the app moves the whole
+  composite, and a faint copy stays at the original position so the offset is
+  visible. Model-internal motion (squash, hair, blink, mouth) is not included;
+  use `/hop.html` for that.
+- "胸の揺れも試す" previews the planned bust sway before it exists in the rig:
+  the garment layers (`Topwear` up to, but not including, `Neck`) are redrawn
+  each frame, split into three vertical bands (`bustWarpBands` in
+  `src/bustSway.mjs`) whose outer rows stay put. A shirt worn over the T-shirt
+  (for example an `OverShirt` layer placed right in front of `Topwear`) moves
+  with it, because `bustGarmentSpan` treats that whole range as one piece of
+  clothing. Amounts and timing come from `src/bustSway.mjs`; the slider is
+  0–120% (120% = 18px, the largest amount the offline check found gap-free).
+  The whole shirt width moves here, while the rig pins the left/right edges,
+  so the real rig will move the sides less. See `docs/clothing-layers.md` for
+  what an extra clothing layer needs.
+- Hidden layers are not drawn. The parsed model and the layer PNGs are reused
+  until the PSD's modification time changes.
+- Browser QA: `npm run preview:qa:model`.
+
 ---
 
 ## 日本語
@@ -124,6 +156,21 @@ npm run preview
 なるので、跳ね方を同じ画面で見比べられます。フレームは毎秒60コマで書き出したものを使います
 （20コマでは速い区間が1コマ30px以上跳び、実機よりカクついて見えるため）。まだ書き出していない
 ときは設定を並べず、書き出し手順の案内だけを表示します。
+
+ヘッダーの「モデルの見た目」（`/model.html`）では、`npm run live2d4psd -- publish-final` が
+置いた完成PSD（`assets/final/psd/*.psd`）を読み、表示中のレイヤーを重なり順に重ねた
+できあがりのモデルを表示します。PSD2Live もトークンも不要で、置き場は
+`LIVE2D4PSD_MODEL_PSD_ROOT` で変更できます。ジャンプの上下のずらしは「動きの確認」と
+同じ計算で、アプリと同じように持ち上がります（元の位置には薄い絵が残るので、ずれ方が分かります）。
+中身の動き（伸縮・髪・目の開閉・口）は含まないので、跳ね方を見るときは「動きの確認」を
+使ってください。非表示のレイヤーは描きません。あわせて「胸の揺れも試す」を入れると、
+これからリグに入れる予定の胸の揺れ（`src/bustSway.mjs` の値）を、服の胸のあたりだけを
+上下にずらして先に見られます（強さは 0〜120%。120% が、別途おこなった近似確認で
+服と体の間に隙間が出なかった上限 18px に当たります）。Tシャツの上に半袖シャツを重ねる
+ように服を足したときは、上に着た服もまとめて動きます（`Topwear` から `Neck` の手前までを
+1枚の服として扱うため）。この画面では服の幅ぜんぶを同じだけ動かしますが、実際のモデルは
+左右の端を固定するので、脇のあたりはもっと静かに動きます。服を増やすときに必要なものは
+`docs/clothing-layers.md` にまとめています。
 
 このプレビューはデスクトップブラウザ向けで、既定では`127.0.0.1`だけで待ち受けます。
 狭い画面でも読み込み導線は表示されますが、スマートフォンからの接続、タッチ操作、

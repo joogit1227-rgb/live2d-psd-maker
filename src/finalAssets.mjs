@@ -10,8 +10,12 @@ import { PROJECT_ROOT, STATE_ROOT, readJson, relativeProjectPath, sha256File, wr
 export const FINAL_ROOT = path.join(PROJECT_ROOT, 'assets', 'final');
 export const FINAL_PSD_NAME = 'character-final.psd';
 export const MOUTH_OPEN_LAYER = 'Mouth_Open';
+// 口線補修が出す基本PSDのレイヤー数（服を足す前）。服の層を足したPSDは、
+// `part add` の report.json に書かれた layerCount を期待値にする。
+export const BASE_LAYER_COUNT = 45;
 // 公開する口パーツの表示順。画面やマニフェストでこの順に並べる。
 export const MOUTH_PART_NAMES = ['Mouth_Normal', 'Mouth_HalfOpen', 'Mouth_Open', 'Mouth_Smile', 'Mouth_Punsuka'];
+const FINAL_PSD_PATH = path.join(FINAL_ROOT, 'psd', FINAL_PSD_NAME);
 
 // レイヤー画像を丸ごと読む（Mouth_Open の抽出用）／名前だけ読む（レイヤー数の確認用）。
 const READ_IMAGES = { useImageData: true, skipCompositeImageData: true, skipThumbnail: true };
@@ -52,7 +56,7 @@ function findRepairRuns(alignmentsRoot) {
       const manifestFile = path.join(folder, 'manifest.json');
       if (!fs.existsSync(manifestFile)) continue;
       const manifest = readJson(manifestFile);
-      if (manifest.ok !== true || manifest.layerCount !== 45 || !manifest.psd) continue;
+      if (manifest.ok !== true || manifest.layerCount !== BASE_LAYER_COUNT || !manifest.psd) continue;
       const psdFile = path.join(folder, manifest.psd);
       if (!fs.existsSync(psdFile)) continue;
       // 記録されたハッシュと一致しないファイルは採用しない（破損・差し替えの検出）。
@@ -106,6 +110,102 @@ function findPunsuka(alignmentsRoot, session, revisionId) {
   return latest ? latest.file : null;
 }
 
+// ---------------------------------------------------------------------------
+// 服の層を足したPSD（`part add` の出力）を完成品の候補にする。
+// `part add` は出力フォルダに report.json を残す（{ ok, name, source, psd,
+// layerCount, checks, structuralQa }）。この記録だけで「どのPSDの上に何を足したか」
+// が分かるので、口線補修の基本PSDから作られたものだけを候補にする。
+// ---------------------------------------------------------------------------
+const MAX_PART_CHAIN_HOPS = 8;
+
+function collectReportFiles(root, depth = 0) {
+  if (depth > 4 || !fs.existsSync(root)) return [];
+  const files = [];
+  for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+    const full = path.join(root, entry.name);
+    if (entry.isDirectory()) files.push(...collectReportFiles(full, depth + 1));
+    else if (entry.name === 'report.json') files.push(full);
+  }
+  return files;
+}
+
+// report.json の source を新しい順にたどり、元になったPSDを探す。
+// 連鎖させた `part add`（袖 → 袖 → 身頃）は複数段になる。
+function walkPartChain(psdFile) {
+  const chain = [];
+  const seen = new Set();
+  let current = path.resolve(psdFile);
+  let root = null;
+  while (chain.length < MAX_PART_CHAIN_HOPS) {
+    if (seen.has(current)) break;
+    seen.add(current);
+    const reportFile = path.join(path.dirname(current), 'report.json');
+    if (!fs.existsSync(reportFile)) break;
+    const report = readJson(reportFile);
+    // 同じフォルダに別のPSDの記録がある場合があるので、指し先がこのPSDかを確かめる。
+    if (path.resolve(PROJECT_ROOT, String(report?.psd || '')) !== current) break;
+    if (report.ok !== true) break;
+    chain.push({ psdFile: current, reportFile, report });
+    const source = report.source ? path.resolve(PROJECT_ROOT, report.source) : null;
+    if (!source || !fs.existsSync(source)) {
+      // 元のPSDが無い記録は、たどり着いた先として扱わない。
+      root = null;
+      break;
+    }
+    root = source;
+    current = source;
+  }
+  return { chain, root };
+}
+
+function readPartReport(psdFile) {
+  const reportFile = path.join(path.dirname(path.resolve(psdFile)), 'report.json');
+  if (!fs.existsSync(reportFile)) return null;
+  const report = readJson(reportFile);
+  if (report?.ok !== true) return null;
+  if (path.resolve(PROJECT_ROOT, String(report.psd || '')) !== path.resolve(psdFile)) return null;
+  return { reportFile, report };
+}
+
+// マニフェストに残す「なぜこのファイルを採用したか」の記録。
+function partEvidence({ reportFile, report }) {
+  return {
+    command: 'part add',
+    report: relativeProjectPath(reportFile),
+    part: report.name,
+    layerCount: report.layerCount,
+    originalLayersExact: report.checks?.originalLayersExact === true,
+    structuralPass: report.structuralQa?.structuralPass === true,
+    overlapsFacePixels: report.overlapsFacePixels,
+  };
+}
+
+// 服の層を足したPSDのうち、口線補修の基本PSDから作られたものだけを集める。
+// 基本PSDそのもの（45層）は対象外で、層が増えているものだけを見る。
+function findClothingRuns(clothingRoot, basePsdFile) {
+  const basePath = path.resolve(basePsdFile);
+  const runs = [];
+  for (const reportFile of collectReportFiles(clothingRoot)) {
+    let report;
+    try {
+      report = readJson(reportFile);
+    } catch {
+      continue;
+    }
+    if (!report || report.ok !== true || !report.psd) continue;
+    if (!Number.isInteger(report.layerCount) || report.layerCount <= BASE_LAYER_COUNT) continue;
+    if (report.structuralQa?.structuralPass !== true) continue;
+    const psdFile = path.resolve(PROJECT_ROOT, report.psd);
+    if (!fs.existsSync(psdFile)) continue;
+    const { chain, root } = walkPartChain(psdFile);
+    if (!chain.length || chain[0].reportFile !== reportFile) continue;
+    // 元をたどると口線補修のPSD（またはその公開コピー）に着くものだけを採用する。
+    if (root !== basePath && root !== FINAL_PSD_PATH) continue;
+    runs.push({ psdFile, reportFile, report, chain, root, modified: fs.statSync(psdFile).mtimeMs });
+  }
+  return runs;
+}
+
 // 完成品として公開する素材（コピー元）を決める。
 // 明示指定（--psd / --half-open / --mouth-dir）が無ければ、検証済みの実行と
 // selection.json から自動で決める。採用根拠はそのままマニフェストへ残す。
@@ -117,15 +217,32 @@ export function resolveFinalSources({ stateRoot = STATE_ROOT, psdFile, halfOpenF
   let baseEvidence = { command: 'publish-final' };
 
   if (psdFile) {
-    psd = sourceEntry(psdFile, '指定された完成PSD', baseEvidence);
+    const part = readPartReport(psdFile);
+    psd = sourceEntry(
+      psdFile,
+      '指定された完成PSD',
+      part ? { ...partEvidence(part), command: 'publish-final' } : { ...baseEvidence },
+    );
+    if (part) psd.expectedLayerCount = part.report.layerCount;
     repairedDir = path.join(path.dirname(psd.file), 'repaired');
+    // 服の層を足したPSDは、そのフォルダに口パーツ（repaired/）を持たない。
+    // 足した服の層は口より後ろ（背面側）にあり口の画素は変わらないので、
+    // 口パーツは口線補修の出力をそのまま使う。
+    if (!fs.existsSync(repairedDir)) {
+      const base = newest(findRepairRuns(alignmentsRoot));
+      if (!base) throw new Error('口パーツが見つかりません。--mouth-dir で指定してください。');
+      repairedDir = path.join(base.folder, 'repaired');
+      baseEvidence = { command: 'repair-mouth-lines', session: base.session, run: base.run };
+      if (base.manifest.sourceRevisionId) baseEvidence.revision = base.manifest.sourceRevisionId;
+      warnings.push('指定した完成PSDのフォルダに口パーツが無いため、最新の口線補修の口パーツを公開します。');
+    }
   } else {
     const chosen = newest(findRepairRuns(alignmentsRoot));
     if (!chosen) throw new Error('口の線を補修した完成PSDが見つかりません。先に repair-mouth-lines を実行してください。');
-    psd = {
+    const basePsd = {
       file: chosen.psdFile,
       sha256: chosen.manifest.psdSha256 || sha256File(chosen.psdFile),
-      note: '口線補修済みの完成45層PSD',
+      note: `口線補修済みの完成${BASE_LAYER_COUNT}層PSD`,
       evidence: {
         command: 'repair-mouth-lines',
         session: chosen.session,
@@ -133,6 +250,27 @@ export function resolveFinalSources({ stateRoot = STATE_ROOT, psdFile, halfOpenF
         layerCount: chosen.manifest.layerCount,
       },
     };
+    // 服の層を足したPSDがあればそちらを完成品にする（そのぶん層数が増える）。
+    // 期待する層数は report.json の layerCount なので、層が増えても警告にならない。
+    const clothing = newest(findClothingRuns(path.join(stateRoot, 'clothing'), chosen.psdFile));
+    psd = clothing
+      ? {
+        file: clothing.psdFile,
+        sha256: sha256File(clothing.psdFile),
+        note: `服の層を足した${clothing.report.layerCount}層PSD`,
+        expectedLayerCount: clothing.report.layerCount,
+        evidence: {
+          ...partEvidence(clothing),
+          addedParts: [...clothing.chain].reverse().map((entry) => entry.report.name),
+          base: {
+            command: 'repair-mouth-lines',
+            session: chosen.session,
+            run: chosen.run,
+            layerCount: chosen.manifest.layerCount,
+          },
+        },
+      }
+      : basePsd;
     repairedDir = path.join(chosen.folder, 'repaired');
     baseEvidence = { command: 'repair-mouth-lines', session: chosen.session, run: chosen.run };
     if (chosen.manifest.sourceRevisionId) baseEvidence.revision = chosen.manifest.sourceRevisionId;
@@ -252,7 +390,8 @@ export function publishFinalAssets({ destRoot = FINAL_ROOT, sources, stateRoot =
   fs.copyFileSync(psd.file, psdDestination);
   if (sha256File(psdDestination) !== psd.sha256) throw new Error('完成PSDのコピー内容が一致しません。');
   const layerCount = layerSummary(psdDestination);
-  if (layerCount !== 45) warnings.push(`完成PSDのレイヤー数が45ではありません（${layerCount}）。`);
+  const expectedLayerCount = Number.isInteger(psd.expectedLayerCount) ? psd.expectedLayerCount : BASE_LAYER_COUNT;
+  if (layerCount !== expectedLayerCount) warnings.push(`完成PSDのレイヤー数が${expectedLayerCount}ではありません（${layerCount}）。`);
 
   const manifest = {
     schemaVersion: 1,

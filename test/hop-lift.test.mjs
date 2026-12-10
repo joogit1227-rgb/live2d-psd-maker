@@ -31,7 +31,8 @@ test('offset is derived from the air height minus the measured rig feet rise', (
     const expected = Math.round((HOP_AIR_KEYS[i][1] - HOP_RIG_FEET_RISE_KEYS[i][1]) * 100) / 100;
     assert.equal(offset, expected);
   }
-  assert.equal(HOP_OFFSET_MAX, 72.5);
+  // 2026-10-31: 軽いジャンプにしたので、頂点のずらしは 40 − (−2.5) = 42.5px。
+  assert.equal(HOP_OFFSET_MAX, 42.5);
   assert.equal(HOP_OFFSET_KEYS[HOP_OFFSET_KEYS.length - 1][0], HOP_DURATION);
 });
 
@@ -60,7 +61,7 @@ test('squats push the model down so the feet stay planted', () => {
     assert.ok(hopOffsetPx(time) < -10, `沈み込み t=${time} で足が浮いたままです（下へ押していません）。`);
     assert.equal(hopAirPx(time), 0);
   }
-  assert.equal(hopAirPx(apexes[0]), 70);
+  assert.equal(hopAirPx(apexes[0]), 40);
   assert.ok(hopOffsetPx(apexes[0]) > hopAirPx(apexes[0]));
   assert.ok(hopAirPx(apexes[1]) > 0);
   for (const time of [0, HOP_DURATION]) {
@@ -98,7 +99,10 @@ test('rises to the apex and comes back down between the two hops', () => {
   const samples = [];
   for (let time = 0.14; time <= 0.46 + 1e-9; time += 0.02) samples.push([time, hopAirPx(time)]);
   const peak = samples.reduce((best, entry) => (entry[1] > best[1] ? entry : best));
-  assert.equal(peak[1], 70);
+  assert.equal(peak[1], 40);
+  // 「軽いジャンプ」のままであること（キャンバスの4%以下）。大きくすると、脚を畳む
+  // 動きが無いぶん宙に浮いて見える（docs/hop-motion.md）。
+  assert.ok(peak[1] / HOP_CANVAS_SIZE <= 0.04, `頂点がキャンバスの ${(peak[1] / HOP_CANVAS_SIZE * 100).toFixed(1)}% まで上がっています。`);
   assert.ok(peak[0] > 0.2 && peak[0] < 0.4, `頂点が t=${peak[0]} にあります。`);
   assert.equal(samples[samples.length - 1][1], 0);
   // 2回目は1回目より低い（跳ね返りの2回目）。
@@ -106,8 +110,8 @@ test('rises to the apex and comes back down between the two hops', () => {
 });
 
 test('scales canvas px to the display and to other canvas sizes', () => {
-  assert.equal(hopOffsetPx(0.3, { canvasSize: 640 }), 36.25);
-  assert.ok(Math.abs(hopOffsetDisplayPx(0.3, { displayHeight: 600 }) - 72.5 * 600 / HOP_CANVAS_SIZE) < 1e-9);
+  assert.equal(hopOffsetPx(0.3, { canvasSize: 640 }), 21.25);
+  assert.ok(Math.abs(hopOffsetDisplayPx(0.3, { displayHeight: 600 }) - 42.5 * 600 / HOP_CANVAS_SIZE) < 1e-9);
   assert.equal(hopOffsetDisplayPx(0.14, { displayHeight: 600 }), hopOffsetPx(0.14) * 600 / HOP_CANVAS_SIZE);
   assert.ok(hopOffsetPx(0.14) < -10);
   assert.throws(() => hopOffsetDisplayPx(0.3, {}), /高さ/);

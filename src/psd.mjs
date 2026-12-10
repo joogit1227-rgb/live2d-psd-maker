@@ -443,9 +443,10 @@ function pngChunk(type, payload) {
   return Buffer.concat([length, name, payload, crc]);
 }
 
-export function writePngRgba(file, image) {
+export function encodePngRgba(image) {
   // 依存を増やさないための最小 PNG エンコーダ（RGBA・フィルタなし）。
-  // 分割候補の保存や中間レイヤーの書き出しに使う。
+  // ファイルへ書く用途（writePngRgba）と、WebUI の合成ビューが画像を
+  // メモリ上で配信する用途（webui/modelPreviewServer.mjs）の両方から使う。
   const { width, height, data } = image;
   const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   const ihdr = Buffer.alloc(13);
@@ -461,13 +462,19 @@ export function writePngRgba(file, image) {
     for (let x = 0; x < stride; x += 1) raw[row + 1 + x] = data[y * stride + x];
   }
   const idat = zlib.deflateSync(raw, { level: 9 });
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, Buffer.concat([
+  return Buffer.concat([
     signature,
     pngChunk('IHDR', ihdr),
     pngChunk('IDAT', idat),
     pngChunk('IEND', Buffer.alloc(0)),
-  ]));
+  ]);
+}
+
+export function writePngRgba(file, image) {
+  // 分割候補の保存や中間レイヤーの書き出しに使う。
+  // 中身は encodePngRgba と同じ（ここでは保存先の作成だけを足す）。
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, encodePngRgba(image));
 }
 
 export function splitImageLeftRight(image, alphaThreshold = 16) {

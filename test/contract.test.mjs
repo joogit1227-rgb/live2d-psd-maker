@@ -89,6 +89,39 @@ test('buildPsd applies visibility and order edits (live2d contract)', () => {
   assert.ok(reordered.layerOrder.indexOf('BackHair') < reordered.layerOrder.indexOf('FrontHair'));
 });
 
+test('the clothing layers sit between Topwear and Neck and stay optional', () => {
+  const contract = loadLayerContract();
+  const targets = contract.layers.map((entry) => entry.target);
+  const topwear = targets.indexOf('Topwear');
+  assert.deepEqual(targets.slice(topwear + 1, topwear + 4), ['OverShirtSleeveL', 'OverShirtSleeveR', 'OverShirtBody']);
+  assert.ok(targets.indexOf('OverShirtBody') < targets.indexOf('Neck'));
+  for (const target of ['OverShirtSleeveL', 'OverShirtSleeveR', 'OverShirtBody']) {
+    assert.equal(contract.layers.find((entry) => entry.target === target).required, false, `${target} must stay optional`);
+  }
+
+  // See-through の出力には無いので、無いままでもビルドは通る（通常のパイプラインを壊さない）。
+  const root = tempRoot('clothing-contract');
+  const layerDir = live2dLayerDir(path.join(root, 'layers'));
+  const output = path.join(root, 'out.psd');
+  const plain = buildPsd({ layerDir, output, reportFile: path.join(root, 'build-plain.json'), contract });
+  assert.equal(plain.layerOrder.includes('OverShirtBody'), false);
+
+  // 絵を置けば Tシャツの上（Topwear の直後）に入り、首より後ろに残る。
+  for (const name of ['overshirtsleevel.png', 'overshirtsleever.png', 'overshirtbody.png']) makePng(layerDir, name);
+  const withShirt = buildPsd({ layerDir, output, reportFile: path.join(root, 'build-shirt.json'), contract });
+  const order = withShirt.layerOrder;
+  assert.deepEqual(
+    order.slice(order.indexOf('Topwear'), order.indexOf('Topwear') + 4),
+    ['Topwear', 'OverShirtSleeveL', 'OverShirtSleeveR', 'OverShirtBody'],
+  );
+  assert.ok(order.indexOf('OverShirtBody') < order.indexOf('Neck'));
+
+  // 構造QA（body は Face より後ろ）も通る。
+  const qa = runQa({ psdFile: output, layerDir, buildReportFile: path.join(root, 'build-shirt.json'), reportFile: path.join(root, 'qa-shirt.json'), contract });
+  assert.equal(qa.checks.bodyBehindFace, true);
+  assert.equal(qa.structuralPass, true);
+});
+
 test('runQa validates live2d structure and flags an empty mouth layer', () => {
   const root = tempRoot('qa-live2d');
   const layerDir = live2dLayerDir(path.join(root, 'layers'));

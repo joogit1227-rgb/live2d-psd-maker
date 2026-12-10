@@ -63,6 +63,8 @@
 | 9 | 体の回転XY | 済 | 身体 XY ほか | 変更なし |
 | 10 | 呼吸 | 済（`ParamBreath`） | 身体 Z／呼吸 | 変更なし |
 | 11 | 腕の回転デフォーマ＋グルー | **未**（腕のパラメータが0個） | Shoulder〜Hand の対称グループ | パラメータ追加＋回転デフォーマ＋キー |
+| 11b | （ガイド外）脚の関節＝ひざ | **未**（脚のパラメータが0個） | Knee / LowerLeg / Foot | パラメータ追加＋膝の回転デフォーマ（段階4b） |
+| 11c | （ガイド外）胸の揺れ（踏み切り・着地） | **未**（胸専用の層もパラメータも無い。胸は `Topwear` 1枚） | Topwear（144頂点）の胸の範囲 (545,280)–(725,470) | パラメータ追加＋胸のワープデフォーマ（段階4c・±15px） |
 | 12 | 手の差分 | **未**（手の素材が1種だけ） | Hand_L/R | 素材の用意が先（今は不可） |
 | 13 | 髪揺れ＋物理 | 済（HairFront/Back＋物理デフォーマ） | 前髪・後ろ髪 物理演算 | 必要なら `physics_fit` で振れ幅調整 |
 
@@ -138,6 +140,69 @@ node .still2rig-psd/psd2live-portable/probe-parameter-effect.mjs   # 変更前�
    肩から先が回り、胴と首が動かないこと。通ったら `src/motionDefinitions.mjs` に
    「バイバイ」を追加 → `motion build` → `motion validate`。
 
+### 段階4b: 脚（ひざ）— ジャンプの関節感
+
+腕と同じく、**脚を曲げるパラメータも1つも無い**（脚は左右4分割 `Thigh/Knee/LowerLeg/Foot`）。
+ジャンプで「膝が曲がる」を出すための最小構成です。
+
+1. `parameter_create`: `ParamKneeL` / `ParamKneeR`（0〜20、既定0）。曲げる専用なので負の値は不要。
+2. `canvas_rotation` で膝に回転デフォーマを作る。中心は DWPose の実測値
+   （`pose-landmarks.json` の `l_knee` / `r_knee`）: 左 **(696, 864)** / 右 **(578, 862)**。
+   子に `Knee` / `LowerLeg` / `Foot` のメッシュを入れる。
+3. `ParamKneeL` / `ParamKneeR` の 0 / 8 / 20 に回転キーを打つ（8° で「軽く曲がった」に見える）。
+4. 腿（`Thigh`）は回さない。股関節から回すと足先が床を突き抜けるので、ジャンプでは
+   膝の曲げ伸ばし＋アプリ側の持ち上げ（`src/hopLift.mjs`）で足ります。
+5. `hop` 用の角度カーブは `docs/hop-motion.md`「関節でジャンプ感を出す」に用意してある。
+   配線したら必ず `measure-hop-ground.mjs` で姿勢の浮きを測り直し、
+   `HOP_RIG_FEET_RISE_KEYS` を更新する（膝を曲げると足元の高さが変わるため）。
+6. 検証: `probe-parameter-effect.mjs` で2つが `rigged: true`、0 と 20 の描画ですねから下が回り、
+   腿と胴が動かないこと。
+
+### 段階4c: 胸（踏み切りと着地の揺れ）
+
+胸専用のレイヤーは無く、胸は服の `Topwear` 1枚（144頂点）の中に描かれています。
+そのため「胸の範囲だけを動かすワープデフォーマ」を1枚足します。数値の実測は
+`.still2rig-psd/_tmp/diag/chest-region.mjs`（枠と切り出し `chest-region.png`）、
+枠と動かす量の上限は `.still2rig-psd/_tmp/diag/bust-sway-sim.mjs`（近似シミュレーション）。
+
+1. `parameter_create`: `ParamBust`（**−15〜15**、既定0、表示名「胸の揺れ」、グループ「身体」）。
+   作ったら `configs/live2d-parameters.json`（`probe-parameter-effect.mjs` の structure summary
+   から作る一覧）にも追記する。
+2. `canvas_warp`（または `rig_create_warp`）で `DeformBust` を作る。親は `DeformBodyZBreath`
+   （体の回転・呼吸に追従させる）。枠は **(545, 280)–(725, 470)** の 180×190px、分割は 4×4
+   （足りなければ `warp_bezier_divisions` で増やす）。
+   **x を 545〜725 より広げないこと**（脇の下の空洞を含むと、上へ動かしたとき服と腕の間に隙間が開く）。
+3. `canvas_warp` で `DeformHem`（裾）を作る。親は **`DeformBust`**。枠は **(420, 480)–(850, 680)** の
+   430×200px、分割は **10×3**（縦の線は y=480 / 560 / 636 / 680 に置く）。
+   `DeformBust` の枠（〜470）と重ならず、**袖の終わり（469/471）より下**から始まるので、
+   袖と脇の下には触れません。左右 420 / 850 は白シャツの端（実測 432〜823）の外側です。
+   **枠を上へ広げないこと**（袖まで動く）、**左右を服の内側へ狭めないこと**（端の列を固定すると裾が傾く）。
+   **服の層（`Topwear` と `OverShirt*`）は `DeformHem` の配下**に入れること。
+   `DeformBust` は親なので、その胸ワープも層に一緒に効きます（`DeformBust` に直接入れると裾が動かない）。
+4. `rig_deform` でキーを作る。胸（`DeformBust`）は**端の行・列を固定**し、**内側の4点を同じ量だけ上下**。
+   −15 で 15px 下 / +15 で 15px 上（中央の帯 y ≈ 343〜407 がそのまま平行移動する）。
+   画面 560px 表示で約 6.6px。18px まで近似で隙間が出ないことを確認済み（上限 18px）。
+   裾（`DeformHem`）は**左右の端の列と上下の行を固定**し、y=560 の行を胸の 0.35 倍、
+   y=636 の行を **1 倍**（= 胸の 30%）動かす。**キーは ±4.5px**（画面 約2px）。
+   前開きの白シャツの合わせ目をまたぐので、**胸と同じ量にしないこと**
+   （同じ量だと服全体が上下に伸び縮みして見える）。
+5. `hop` のカーブは `docs/hop-motion.md`「着地と踏み切りで胸を揺らす」に用意してある
+   （踏み切り 0.22 秒で −9、着地 0.46 / 0.90 秒で −15 / −10、そのあと2往復で減衰）。
+   パラメータが無い先に書くと `motion validate` で止まるので、順番はリグが先。
+6. 検証: `probe-parameter-effect.mjs` で `rigged: true`、**−15 / 0 / +15** の描画で胸だけが動き、
+   顔・脚・腕・髪が動かないこと。脇の下の隙間・服の輪郭・袖の境目・**裾の下（レギンスとの境目）**を
+   拡大して見る。近似画像 `.still2rig-psd/_tmp/diag/bust-sway/D_tall_inner-up15.png` / `-down15.png` と
+   `.still2rig-psd/_tmp/diag/warp-sim/hem-2x-up15.png` / `hem-2x-down15.png` を比べる。
+7. 胸を独立した層に分ける案・See-through で作り直す案は採らない（縫い目／推測になる）。
+8. 値は `src/bustSway.mjs`（`BUST_SWAY_KEYS`／`BUST_WARP_RECT`／`BUST_HEM_RECT`／`BUST_HEM_FOLLOW`）に
+   用意してある。配線前の見た目は `npm run preview` → `/model.html` の「胸の揺れも試す」で確認できる
+   （服の幅ぜんぶを動かす簡易表示。実機は左右が固定なので脇と裾の角はもっと静か）。
+9. **服を増やしたとき**（例: Tシャツの上に半袖シャツを重ねる）は、追加した服の層も
+   `DeformBust`（親が同じなら `DeformBodyZBreath` の子）の配下に入れます。`Topwear` から
+   `Neck` の手前までの服を同じデフォーマに入れておけば、胸の揺れも呼吸も一緒に効きます。
+   画面の下見も同じ範囲を1枚の服として動かしています（`bustGarmentSpan`）。層の増やし方・
+   袖と腕の前後・`publish-final` の45層前提は `docs/clothing-layers.md`。
+
 ### 段階5: 鼻と頬（立体感）
 
 - 鼻の実測: `Nose` レイヤーは **4×8px・不透明11px**（元絵 630×1513 の時点で 2×4px）。
@@ -170,6 +235,8 @@ node .still2rig-psd/psd2live-portable/probe-parameter-effect.mjs   # 変更前�
 | ウインク（片目だけ閉じる） | 開き目の絵が左右どちらにも両目ぶん入っている。左右分割が先 |
 | 眉を左右別に動かす | `EyebrowL` / `EyebrowR` の bbox が同一で、1枚に両眉が入っている |
 | 手の差分（グー・パー） | 手の素材が1種しかない。See-through で作り直すと推測になるため作らない |
+| 腕を振る・膝を曲げる（ジャンプの関節感） | 腕・脚を回すパラメータが無い（`hop` は伸縮だけ）。段階4／4b で追加する。角度と支点は `docs/hop-motion.md`「関節でジャンプ感を出す」 |
+| 胸を揺らす（踏み切り・着地） | 胸専用の層・パラメータが無く、胸は `Topwear` 1枚（144頂点）の中。段階4c の胸ワープ＋`ParamBust`（±15px）で動かす（服ごと動く）。数値と上限は `docs/hop-motion.md`「着地と踏み切りで胸を揺らす」 |
 | 眼球の移動・ゼリー | `ParamEyeBallX/Y/Form` の consumer が空。`右視線` / `左視線` デフォーマへのキーで実装できる見込み（未検証） |
 
 ## 7. 腕に出ていた「白っぽい四角」について

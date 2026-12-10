@@ -47,10 +47,15 @@ Treat this folder as a future public repository.
 
 ## Publishing final assets
 
-- `npm run live2d4psd -- publish-final` copies the adopted 45-layer character PSD
-  and the five mouth parts into `assets/final/` and writes
+- `npm run live2d4psd -- publish-final` copies the adopted character PSD (the
+  48-layer version once clothing parts are added on the 45-layer base) and the
+  five mouth parts into `assets/final/` and writes
   `assets/final/manifest.json` with their source paths, SHA-256 hashes, and the
   evidence that made each file the adopted version.
+- Clothing `part add` outputs are adopted through their `report.json` chain: the
+  chain has to reach the mouth-repair PSD (or its published copy). Always run
+  `part add` on the 45-layer base PSD, never on the already published PSD, or the
+  same garment is added twice.
 - Publishing is copy-only: never edit or move the working files under
   `.still2rig-psd/` to make the published set match. Re-run `publish-final`
   after the working evidence changes instead.

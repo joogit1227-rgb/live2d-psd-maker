@@ -1,5 +1,255 @@
 ﻿# Handoff: 開発引き継ぎ資料
 
+> 2026-10-31 追加：**上着を体に合わせた（クリップ方式を採用し、公開版を差し替え）**。
+> 「元の肩幅・ウエストのくびれ・胴のシルエットを保ち、肩を落とさず、袖や身頃を横に膨らませず、
+> 布の厚みと着用に必要な最小限のゆとりだけ」を満たすため、`art-clip.mjs` のゆとりを
+> **8px → 3px**（肩・袖・裾・身頃すべて。身頃は胸 x475/791 → 裾 x502/763）に詰めました。
+> 前開きのすき間の埋め方も、行ごとに濃さが変わって縞に見えたため**一様な薄い陰**に変更。
+> 受入基準は **5/5 PASS**（`art-fit-check.mjs`）: 袖口 −27/−13px・裾 **+6px**・体の外 **4.5%**・
+> すき間 **25px²**。切り抜き後は **1280×1280** なので `part add` に `--scale` は付けず、
+> 3回（袖L→袖R→身頃）で **48層**・`ok`/`originalLayersExact`/`structuralPass` true・
+> `overlapsFacePixels` **0** → `publish-final` は `warnings: []`、`manifest.psd.layerCount` **48**・
+> `adoptedFrom.report` は今回の `overshirt-clip/psd/step3-body/report.json`。
+> 袖を ±14° 回す試しでも **Tシャツの色が出た画素 0**（肌 718px＝袖が退いたぶん前腕が見えるだけ）。
+> 完成PSDの重ね絵: `.still2rig-psd/clothing/overshirt-clip/psd/step3-body/composite.png`
+> （レンダは `.still2rig-psd/_tmp/diag/render-psd.mjs`）。
+> 限界: 肩・脇の切れ目は 1px の階段（等倍では見えない）／袖は残る布が細く（左26px・右40px）
+> 「肩から肘までの短い袖」に見える／袖の描かれた灰の陰と、前立てもとの紫の小片は絵のまま。
+> 45層は画素一致（服以外は変更なし）。手順と数値は `docs/clothing-layers.md`
+> 「線画を保ったまま体に合わせる（クリップ方式・採用）」「採用した結果（48層）」。
+> 残りは Cubism のリグ（**トークン待ち**）。`npm test` 171件 pass・`npm run check` ok。
+>
+> 2026-10-31 追加：**「上着がぶかぶかに見える」を実測で説明した**（`docs/clothing-layers.md`
+> 「ぶかぶかに見える理由（2026-10-31 実測）」）。完成48層を測ると、肩幅はほぼ一致（上着 487px /
+> 体の肩＋腕 471px）なのに、**袖口は 107px で、その高さの腕 45px の 2.3倍**、**裾は 392px で
+> 脚 240px の 1.6倍**。上着の画素の **45.8%**（行ごとの体の外側だけを数えても 31.4%）が
+> 体のない所にあり、**袖だけなら 87%** です。
+> 原因は (1) `--scale` で合わせたのが胴の幅だけ、(2) **丈を 0.62 倍に詰めた**ぶん幅広・丈短になり、
+> いちばん広い行が腕の細い高さに来た、(3) 平らな絵では袖・裾の中の空白を「中の体」と読むが、
+> 重ねると余った布に見える。直すなら `ref-underlay.png` の上に描き直すのが確実
+> （受け入れ基準: 袖口 ≦ 腕+20px・裾 ≦ 脚+20px・体の外の布 ≦ 20%）。
+> 計測: `.still2rig-psd/_tmp/diag/garment-fit.mjs`、画像 `.still2rig-psd/_tmp/diag/garment-fit/`
+> （`garment-fit.png` / `sleeve-zoom-left.png` / `hem-zoom.png`）。**PSD・リグ・テストは変更なし**（診断のみ）。
+>
+> 続けて **「横だけ伸縮して体に合わせる」幾何学ワープを試作**（`.still2rig-psd/_tmp/diag/art-fit.mjs` →
+> `.still2rig-psd/clothing/overshirt-fit/`）。受入基準は**全部通りました**（袖口 61/69→**18/20px**、
+> 裾 152→**17px**、体の外の布 31.3→**12.2%**、すき間 559→**171px²**）が、**袖と裾のしわ・輪郭線が
+> 0.65 倍に潰れて崩れる**ため不採用（`variants-sleeve.png` / `zoom-hem.png`）。圧縮を 0.78 倍に
+> 弱めても同じ崩れ方をするので、原因は「絵が体より 1.6〜2.3 倍広い」こと自体で、**描き直し以外に
+> 直せません**。描き直し用に **下絵**（`art-fit-guide.mjs` → `fit-guide.png`。灰=体・緑=目標・赤=今の外形）と
+> **判定**（`art-fit-check.mjs`。4基準の PASS/FAIL、今の配置は5件すべて FAIL）を用意しました。
+>
+> さらに **「縮めずに切り抜く」クリップ方式を試作**（`.still2rig-psd/_tmp/diag/art-clip.mjs` →
+> `.still2rig-psd/clothing/overshirt-clip/`）。体に沿った形で切り抜き、切り口に輪郭線を足すだけなので
+> **しわ・ボタン・前開きは 1px も動かず、線画は崩れません**。**5/5 PASS**（袖口 −22/−8px・
+> 裾 16px・体の外 6.3%・すき間 25px²）。前開きの縁と Tシャツの胴のあいだが空いていたぶんは、
+> 縁を体の線まで伸ばして塞いだ（534px）。見た目は `clip-preview.png` / `zoom-left-sleeve.png`。
+> 限界は肩と脇の切れ目の 1px 階段と、袖が短く見えること。**PSD には入れていません**（未採用）。
+> **→ この項の後、ゆとりを片側3pxに詰めた版を採用して48層PSD・公開版まで反映しました（冒頭の項）。**
+
+> 胸の枠 (545,280)–(725,470) は裾（実測 y=636）に届かず、下へ伸ばすと白シャツの前開きをまたぐため、
+> 裾専用のワープデフォーマ **`DeformHem`（枠 (420,480)–(850,680)・10×3分割・親は `DeformBust`）** を
+> 足す設計にしました。同じ `ParamBust` で、**裾は胸の 30%（±15px に対し ±4.5px）**だけ動きます。
+> あからさまに揺らさないための上限で、18px（安全上限）でも裾は 5.4px です。
+> 決めた値は `src/bustSway.mjs`（`BUST_HEM_RECT` / `BUST_HEM_LINE` / `BUST_HEM_COLUMNS` /
+> `BUST_HEM_FOLLOW` / `BUST_HEM_PROFILE` / `BUST_HEM_LIMIT`、関数は `bustChestBands` / `bustHemBands` /
+> `bustHemPx` / `bustWarpBands`＝胸3本＋動かない区間1本＋裾3本の**7本の帯**）。
+> `webui/src/modelPreview.ts` は変更なしで裾まで動く（帯が 3本→7本になっただけ）。
+> 途中で**470〜480 の帯を抜かすと服に横1本の白い筋が出る**ことが画面で分かったので、
+> `bustWarpBands` は動かない区間も1本の帯として返します（テストで「帯のあいだが空かない」を検査）。
+> 近似検証: `.still2rig-psd/_tmp/diag/warp-sim.mjs`（完成48層を合成し、胸と裾の枠で**列ごと**に動かす。
+> 外側の列は固定＝実機と同じ）。**±15px / ±18px のどれでも裾は 4.5〜6px 動き、服が消えた列 0・
+> 折り返す行 0**。裾の下はレギンスなので、裾が上がると見える量が増えるだけで穴になりません。
+> 画像 `.still2rig-psd/_tmp/diag/warp-sim/`（`hem-2x-up15.png` / `hem-2x-down15.png` /
+> `diff-up15.png`＝赤「服が消えた画素」・青「増えた画素」）。
+> テスト: `test/bust-sway.test.mjs` を 13件に更新（裾の枠の実測条件・30% の上限・胸と裾の帯が
+> 重ならない／折り返さない・640px への拡大縮小）。
+> ドキュメント: `docs/hop-motion.md`「裾がどこまで付いてくるか」・`docs/rig-motion-authoring.md` 段階4・
+> `docs/clothing-layers.md`「丈の扱い」・`webui/model.html` の説明文。
+> 残り: Cubism で `DeformBust` の子として `DeformHem` を作る作業（**トークン待ち**）。
+
+> 2026-10-31 追加：**上着入りの48層PSDを完成品にした**（`publish-final` の「45層固定」をやめた）。
+> `part add` が残す `report.json`（`ok` / `source` / `psd` / `layerCount` /
+> `checks.originalLayersExact` / `structuralQa`）を `source` の先へたどり、**口線補修のPSD
+> （またはその公開コピー）から作られた服だけ**を完成PSDの候補にします。別のPSDから作った服は
+> 自動では採用しません（`--psd` で明示すれば公開でき、口パーツは最新の口線補修の出力を使って
+> いることを `warnings` とマニフェストに残します）。
+> 実行: `npm run live2d4psd -- publish-final` → `warnings: []`。
+> `assets/final/manifest.json` は `psd.layerCount` **48**・`adoptedFrom.command` `part add`・
+> `adoptedFrom.part` `OverShirtBody`・`addedParts` `[OverShirtSleeveL, OverShirtSleeveR,
+> OverShirtBody]`・`base.run` に口線補修の実行・`originalLayersExact` と `structuralPass` が
+> true・`overlapsFacePixels` 0。公開したPSDを読み直すと **48層**・`OverShirt*` が 20/21/22 番目・
+> 非表示10枚。口パーツは公開前と同一（`Mouth_Open.png` の SHA-256 `d1eb075c…`）。
+> `configs/layer-contract.json` の `Topwear` と `Neck` の間に `OverShirtSleeveL/R`・
+> `OverShirtBody` を追記（任意層。See-through の出力には無い名前なので通常のビルドでは作られず、
+> あるときだけ前後関係の検査対象に入る）。
+> テスト: `test/final-assets.test.mjs` に3件（服を足した版の採用・別PSDから作った服は不採用・
+> `--psd` 指定時の口パーツ借用）、`test/contract.test.mjs` に1件（層順と任意性・ビルド順・構造QA）。
+> `npm test` **167件 pass**、`npm run check` も ok（再現性あり）。
+> 注意: **`part add` は必ず45層の基本PSD（口線補修の出力）に対して実行する**。公開済みの
+> `assets/final/psd/character-final.psd` は48層なので、そこへ足すと同じ服が二重になる。
+> 残り: Cubism で `OverShirtSleeveL/R` を肩・上腕の回転の子にする作業（**トークン待ち**）。
+> 手順と実測値は `docs/clothing-layers.md`「Cubism でやること（トークンが入ったら）」。
+
+> 2026-10-31 追加：**上着の絵を描き直して「半袖シャツ」にした**（丈と袖丈を詰めた）。届いた絵は
+> 「長い上着＋3/4袖」で、着せるとロングコートに見えていた（裾が太もも y≈854 まで来る・袖は肘の
+> 下まで）。絵そのものを描き直す代わりに、届いた絵の**線と陰影はそのまま**で縦横の形だけを
+> 作り直す前処理を足した:
+> 1. `art-squash.mjs`（設定は `art-warp.mjs`）: 襟より上（元の絵の y≦200）は無変換で、
+>    下を **0.62 倍に詰める**（＝丈つめ）。さらに胸より下を **0.82 倍まで内側へ絞る**
+>    （フラットレイの裾の張りで腕が隠れるため）。
+> 2. `art-sleeves.mjs` は詰めた絵 `overshirt-squash.png` を読み、縫い目の座標は
+>    **元の絵のまま**書いて同じ変換を通す（設定を2か所に分けない）。
+> 3. `part add` 3回（`--scale 0.47 --offset 375,186`・L→R→身頃）で
+>    `.still2rig-psd/clothing/overshirt-3layer/step3-body/character-overshirtbody.psd`（**48層**）。
+>    すべて `ok: true`・構造QA 6/6・`overlapsFacePixels` **0**。
+> 実測: 絵の範囲 x 389〜876・**y 202〜636**（裾は太ももではなく腰）、袖口はキャンバス y≈470
+> （肘 438 のすぐ下）、袖の範囲は左 x 390〜497 / y 296〜470・右 x 757〜873 / y 290〜472。
+> 3層を重ねた絵と元の絵の差は **317px（0.02%）・最大 64/255・透明な隙間 0px**、アルファの総量
+> 100.09%（縫い目沿いの 20px の重なりぶん）。WebUI `/model.html` は 48層・表示38枚・
+> `OverShirt*` が 20/21/22 番目・描画画素 **299,604**・コンソールエラー0。
+> 袖を ±14° 回す試しでは**下のTシャツが出た画素 0**（肌は 508px。袖が退いたぶん前腕が見えるのは
+> 想定どおり）。
+> 手順と数値は `docs/clothing-layers.md`「実データでの結果（48層）」「2c.」、
+> 確認は `verify-split.mjs` / `model-check.mjs` / `preview-sleeve-move.mjs` /
+> `sleeve-move-check.mjs` / `model-shot.mjs`（ステージを1280×1280のまま保存）。
+> 残り: Cubism で `OverShirtSleeveL/R` を肩・上腕の回転の子にする（**トークンが要る**）／
+> 48層を採用するなら `publish-final` の期待層数（45→48）と `configs/layer-contract.json` の追記。
+> （この2つは冒頭の 2026-10-31 の項で対応済み。残るのは Cubism のリグだけ。）
+
+> 2026-10-31 追加：**上着を「身頃＋左右の袖」の3層に分けて入れ直した**（48層）。1枚のままだと
+> 腕を回したときに袖だけがその場に残るので、上着の絵を**袖ぐりの縫い目**で切り分けた。
+> 実データ: `.still2rig-psd/clothing/overshirt-3layer/step3-body/character-overshirtbody.psd`（**48層**）。
+> 層順は `Topwear → OverShirtSleeveL → OverShirtSleeveR → OverShirtBody → Neck` で、
+> **身頃がいちばん手前**（切り口が身頃の裏に隠れ、前立てが袖に隠れない）。
+> 3回の `part add`（`--scale 0.47 --offset 375,186`・`--after` で順に挿入）はすべて `ok: true`、
+> 読み戻し検証8項目と構造QA6項目が true、`overlapsFacePixels` **0**。
+> 3層を重ねた絵は1枚だった頃と見た目が同じ（差 **319px＝0.02%**・最大 64/255・
+> **透明な隙間 0px**）。WebUI `/model.html` でも 48層・表示38枚・
+> `OverShirt*` の3枚が 20/21/22 番目・描画画素 **352,959**（1枚版と同じ）・コンソールエラー0。
+> 肩を支点に ±14° 回す試し（`preview-sleeve-move.mjs`）でも襟元から下の服は出ない
+> （**肩の上＝ヨークは身頃に残し**、縫い目沿いだけ袖を身頃へ 20px 重ねてある）。
+> 切り分けの手順と縫い目の座標は `docs/clothing-layers.md`「2c. 1枚の絵を『身頃＋左右の袖』に分ける」、
+> 確認スクリプトは `.still2rig-psd/_tmp/diag/verify-split.mjs` と `model-check.mjs`。
+> 残り: Cubism で `OverShirtSleeveL/R` を肩・上腕の回転の子にする（**トークンが要る**）／
+> 48層を採用するなら `publish-final` の期待層数（45）を更新。
+> （期待層数の更新と契約への追記は冒頭の 2026-10-31 の項で対応済み。）
+
+> 2026-10-31 追加：**届いた上着の絵を実データでPSDに入れた**（46層）。`part add` に
+> **`--scale` / `--offset`** を実装し、キャンバスと大きさ・位置が違う絵を面積平均で
+> 1280×1280 に収めてから1層として足せるようにした（`placeArtwork`。テスト2件追加、
+> `npm test` 163件・`npm run check`・`self-test` 成功）。
+> 実データ: `.still2rig-psd/clothing/overshirt-final/character-overshirt.psd`（**46層**）。
+> `--scale 0.47 --offset 375,186` で `artBounds` x 375〜891・y 202〜854、
+> `overlapsFacePixels` **0**、読み戻し検証8項目と構造QA6項目がすべて true。
+> 届いた絵は「白いシャツ＋内側に白いタートル」の1枚だったので、**前開きの内側だけ透過**させた
+> `overshirt-drawn.png` を作って使用（届いたままの絵は `overshirt-original.png`）。
+> 手順と数値は `docs/clothing-layers.md`「2b. 届いた絵を体に合わせる」。
+> 残りは Cubism 側のリグ（`DeformBodyZBreath` / `DeformBust` 配下）と、
+> 46層を採用するときの `publish-final` の期待層数（45→46）。
+> この46層版は「上着1枚」の版で、**袖を分けた48層版はすぐ上の項**（そちらが本命）。
+
+> 2026-10-31 追加：**上着の透過PNGを「用意する」手順をコマンドにした**（`part ref` / `part add`）。
+> 「上着の透過PNGを用意、これはどうするんだ？」への回答。**絵を描く以外の作業（位置合わせの
+> 下絵・寸法の確認・PSDへの挿入・検査）はすべてコマンドで済む**ようにした:
+> 1. `npm run live2d4psd -- part ref assets/final/psd/character-final.psd --out .still2rig-psd/clothing/ref`
+>    が `ref-underlay.png`（白背景の下絵＝これを一番下に置いて描く）/ `ref-guides.png`
+>    （胸の揺れの枠 (545,280)–(725,470)・**袖の終わり y=359**・体の中心）/ `ref-Topwear.png`
+>    （服だけ抜き出し）/ `ref.json` を書き出す。実測: 服の範囲 x 483–783・y 209–556、
+>    キャンバスは 1280×1280（全層がキャンバス全面の RGBA なので、上着PNGも同じ大きさで描けば
+>    位置合わせの計算が要らない）。
+> 2. 下絵の上に描く（1280×1280・透過PNG・体の線より4〜8px外・前開きは中央幅34pxを透明・
+>    裾を **y<470** で終えれば胸の揺れに付いてくる）。
+> 3. `npm run live2d4psd -- part add ... --png FILE --name OverShirt` で `Topwear` の直後に1層足し、
+>    元45層の一致・ICC・入力PSD不変・構造QA・**顔と重なった画素 `overlapsFacePixels`（0が正常）**
+>    を `report.json` に記録する（`.still2rig-psd/clothing/part-<日時>/`）。
+> 絵がまだ無いときは `--placeholder` で既存の服を染めて前を開けた**仮の絵**を使い、配線と検査だけ
+> 先に通せる（本番の絵ではない）。実装は `src/clothingParts.mjs`（`compositePsd` /
+> `estimateSleeveEndY` / `exportClothingReference` / `addClothingPart` / `derivePlaceholderArt`）、
+> テストは `test/clothing-parts.test.mjs`（`npm test` はこの時点で161件、現在は9件・163件）。
+> 実機確認: `part add --placeholder` で **46層・全検査 true・構造QA 全項目 true・`overlapsFacePixels` 0**。
+> 手順書は `docs/clothing-layers.md`「上着のPNGの作り方（手順）」、README にも1節を追加。
+> **その後、実際の絵が届いたので導入済み（上の 2026-10-31 の記録）。** 残るのはトークン後の
+> リグ取り込み（`DeformBodyZBreath` 配下）と、袖を付けるなら3層分割。
+
+> 2026-10-31 追加：**ジャンプを軽くした**（「軽くジャンプするだけでいい。ただ関節も少しは
+> ジャンプしている感を出したい」への対応）。アプリ側で浮かせる高さを **頂点 70px → 40px**
+> （2回目 46px → 16px）に下げ、頂点のずらしは **+72.5px → +42.5px**（560px 表示で画面 +19px）。
+> 変えたのは高さだけで、**時刻と姿勢（`hop` のカーブ）はそのまま**にした。姿勢で浮く量の実測値
+> （`HOP_RIG_FEET_RISE_KEYS`）がモーションの時刻に紐づいているため、姿勢を変えるなら PSD2Live での
+> 測り直し（`measure-hop-ground.mjs`）が要る。沈み込みの押し下げは −18.8px で変わらない。
+> **関節（膝・腕）はリグ側の作業なので、今回は手順だけ**用意した（`docs/hop-motion.md`
+> 「関節でジャンプ感を出す（PSD2Live 配線待ち）」＝パラメータID・支点の実測座標・`hop` 用カーブ、
+> `docs/rig-motion-authoring.md` 段階4b＝膝の回転デフォーマ）。`PSD2LIVE_MCP_TOKEN` 未設定のため
+> 実機の書き込みは未実施。検証: `npm test` 145件・`preview:build`（4ページ）・`preview:qa`・
+> `preview:qa:hop`（`source: real`）・`preview:qa:model`（`source: real`、45層/非表示10枚）すべて成功。
+> 実測はモデルページの頂点 +43px（画面 +19px）、動きの確認の足元 40px（画面 15px）。
+> 70px 設計で書き出した比較GIF・数値（`.still2rig-psd/_tmp/preview/hop-lift/`）は当時の記録で、
+> 取り直しはトークンが入ってから行う。
+
+> 2026-10-31 追加：**胸の揺れは未実装（設計と近似検証だけ用意）**。「着地の瞬間におっぱいも
+> 少し揺らせないか」→「振れ幅をもっと見せたい／踏み切りの瞬間にも揺らしたい」への対応。
+> 45層の中に `bust` / `chest` / `breast` / 胸 の名前のレイヤーは無く、胸は服の `Topwear` 1枚
+> （キャンバス (483,209)–(786,559)・メッシュ144頂点）の中にあります。
+> そのため**胸の範囲 (545,280)–(725,470) の 180×190px を覆うワープデフォーマ `DeformBust`
+> （親は `DeformBodyZBreath`）＋ パラメータ `ParamBust`（−15〜15、±で 15px 上下）**を足し、
+> `hop` の**踏み切り 0.22 秒で −9、着地 0.46／0.90 秒で −15／−10** から2往復で収束するカーブを
+> 入れる設計にしました（前案の「着地で 5px」から 3倍に拡大）。
+> 枠と上限は近似シミュレーション `.still2rig-psd/_tmp/diag/bust-sway-sim.mjs` で決めました
+> （45層を合成し Topwear だけを 4×4 ワープ。**上へ 15px 動かして脇の下の隙間 0px**、
+> 18px まで 0px。枠を x 500–770 に広げると 12px で 52px の隙間が出るので、x=545–725 が必須）。
+> 出力画像は `.still2rig-psd/_tmp/diag/bust-sway/D_tall_inner-up15.png` / `-down15.png`。
+> 元の実測は `.still2rig-psd/_tmp/diag/chest-region.mjs`（`chest-region.json` と `chest-region.png`）。
+> 手順は `docs/hop-motion.md`「着地と踏み切りで胸を揺らす」と
+> `docs/rig-motion-authoring.md` 段階4c。`PSD2LIVE_MCP_TOKEN` 未設定のため実機の書き込みは
+> 未実施で、`src/motionDefinitions.mjs` の `hop` にもまだカーブを足していません
+> （パラメータが無い先に書くと `motion validate` が止まるため）。
+>
+> 2026-10-31 追加：**配線前に大きさを見られるようにした**。`src/bustSway.mjs` に予定値を
+> 集約し（枠 `BUST_WARP_RECT`＝(545,280)–(725,470)、上限 `BUST_SWAY_LIMIT`＝18px、
+> カーブ `BUST_SWAY_KEYS`、`bustSwayPx`／`bustWarpBands`）、`npm run preview` →
+> `/model.html` に「胸の揺れも試す（これから入れる動きの下見）」＋強さ 0〜120% を追加した。
+> シャツ（Topwear）1枚だけを横3本の帯に分けて毎フレーム描き直す簡易表示で、
+> 0.22 秒（踏み切り −9px）と 0.46 秒（着地 −15px）の揺れをその場で確認できる。
+> 画面はシャツの幅ぜんぶを動かす（実機は左右を固定するので脇はもっと静か）。テストは
+> `test/bust-sway.test.mjs`（7件）、実機確認は `preview:qa:model` に
+> 「`#bust` を入れると絵が変わり、着地で下向きの数値が出る」検査を追加した
+> （2026-10-31 実行: すべて成功、着地の読み `-15px（下）`、スクリーンショット `bust.png`）。
+>
+> 2026-10-31 追加：**服を増やせるかを実測した（Tシャツの上に半袖シャツ）**。45層PSDに
+> `OverShirt` を1枚足した46層を実際に作り、**元45層は名前・位置・表示・不透明度・RGBA
+> ハッシュすべて一致**、ICC と統合表示も維持、構造QA（`src/qa.mjs`）は全項目 true、
+> 「モデルの見た目」ページでもそのまま重なって描けることを確認した。分かったこと:
+> ag-psd の `children` は奥→手前なので**上に着せるには `Topwear` の直後**に入れる（1つ前だと
+> 服の裏に隠れる）。既存45層は触らないので、See-through のやり直し（口パーツ5枚・口線補修・
+> 鼻復元の作り直し）は不要。残るのは**絵**（上着の透過PNG）と、**袖と腕**の設計
+> （現行は「腕が服より背面」なので、上着を1枚足すと腕を回したとき袖が付いてこない。
+> 身頃／袖L／袖R に分けて袖を肩・上腕の回転デフォーマの子にするか、袖なしにする）、
+> そして**リグへの取り込み**（トークン待ち。`DeformBodyZBreath` 配下に入れれば胸の揺れ・呼吸も
+> 一緒に効く）。この実測で見つかった不具合も直した: 胸の揺れの下見が `Topwear` 1枚だけを
+> 動かしていたため**上に着た服が取り残されていた**ので、`src/bustSway.mjs` に
+> `bustGarmentSpan()`（`Topwear` から `Neck` の手前までを1枚の服として扱う）を足し、
+> 画面はその範囲をまとめて動かすように変更した（`test/bust-sway.test.mjs` は 9件に）。
+> 検証スクリプト `.still2rig-psd/_tmp/diag/overshirt-sim.mjs`、記録
+> `docs/clothing-layers.md`、画像 `.still2rig-psd/_tmp/diag/overshirt/preview-stage.png`。
+
+> 2026-10-31 追加：**「モデルの見た目」ページを WebUI に追加**した（`npm run preview` → `http://127.0.0.1:5173/model.html`）。
+> 完成した PSD（`assets/final/psd/*.psd`、45層）をサーバー側で読み、レイヤーを重なり順に重ねた
+> 「できあがりのモデル」を1枚の絵として表示します。PSD2Live もトークンも要りません。
+> ジャンプの上下のずらしは `src/hopLift.mjs` の `hopOffsetPx` / `hopOffsetDisplayPx` をそのまま使い、
+> アプリと同じ計算で持ち上げます（チェックを外すと持ち上げ無し。持ち上げた位置には元の絵が薄く残るので、
+> ずれ方が目で分かります。頂点 t=0.30 で +43px＝画面 +19px）。
+> サーバー側は `webui/modelPreviewServer.mjs`（`/api/model-preview`。モデル名はファイル名そのもので、
+> 形式を検証して置き場の外は読まない。各レイヤーは透明な余白を落とした PNG で返し、
+> パース結果と PNG は更新時刻で再利用）、画面は `webui/model.html` + `webui/src/modelPreview.ts`。
+> テストは `test/model-preview.test.mjs`（8件）、実機確認は `npm run preview:qa:model`（Playwright。
+> 45層が重なって描かれること・持ち上げの有無で絵が変わること・再生で時間が進むこと・
+> PSD が無いときの案内・狭い画面ではみ出さないこと）。
+> 中身の動き（しゃがむ伸縮・髪・目と口の入れ替え）は含まないので、跳ね方そのものは
+> 「動きの確認」（`hop.html`）で見ること。非表示レイヤー（45層のうち10枚）は描きません。
+> `npm test` 145件・`preview:build`（`model.html` を含む4ページ）・`preview:qa`・`preview:qa:hop`・
+> `preview:qa:model` はすべて成功。
+
 > 2026-10-30 追加：**「顔・体・腕に動きを入れる手順」を、ガイドから PSD2Live の操作へ置き換えて
 > 文書化した**（`docs/rig-motion-authoring.md`）。ガイドの13項目のうち **7項目はもう動作済み**
 > （角度XYZ・体の回転・呼吸・髪・目の開閉・口の開閉・物理）。残りは
@@ -62,7 +312,7 @@
 > （ずらし量 = 浮いてほしい高さ − 姿勢で浮く量。沈み込みでは −19px と下へ押す）。浮いている間の
 > 高さは放物線（重力と同じ形）にしてある。実描画での確認: ずらし量の設計差は最大 0.6px、浮きの
 > 設計差は最大 1.8px、着地・沈み込みの足元は床から −1〜+4px（旧 12〜19px の浮き）、
-> 頂点では 70px 浮き、頭頂はフレーム上端から最小 10px。比較GIF・数値は
+> 頂点では 70px 浮き（2026-10-31 に 40px へ軽くした）、頭頂はフレーム上端から最小 10px。比較GIF・数値は
 > `.still2rig-psd/_tmp/preview/hop-lift/`（`hop-lift.gif` / `hop-lift-side-by-side.gif` /
 > `hop-lift-compare.png` / `hop-lift-metrics.json`）。詳細と再現手順は `docs/hop-motion.md`。
 > アプリ（Tauri 側）にはまだ配線していないので、モデルを描く画面ができたら
@@ -135,6 +385,8 @@
 > 読み込まないため、body parsing / SAM2 / mmdet の各 tier は未導入のまま（不要）。
 
 > 2026-10-30 追加：完成品を `assets/final/` へ集約する仕組みを実装（`publish-final`）。
+
+
 > 検証済みの口線補修実行（`ok:true`・45層）と `selection.json` の採用版から、`psd/character-final.psd` と
 > 口パーツ5枚（Normal / HalfOpen / Open / Smile / Punsuka）をコピーし、`manifest.json` に由来パス・
 > SHA-256・採用根拠を残す。元ファイルは変更しない。`Mouth_Open` は完成PSDのレイヤーから抽出する。
@@ -181,6 +433,9 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 - 口・閉じ目修復（`repair --expressions` / `--layer-overrides`。mouth.png の空レイヤーも `--expressions` で差し替え可能）
 - WebUI レイヤー編集（表示/非表示・順序・単独表示・必須チェック・元画像比較・PSD再生成）
 - WebUI **動きの確認**（`webui/hop.html`。PSD2Live で書き出した `hop` のフレームに、アプリ側の上下のずらし `src/hopLift.mjs` を毎コマ足して再生・比較）
+- WebUI **モデルの見た目**（`webui/model.html`。完成した PSD のレイヤーを重なり順に重ねて表示し、同じ `src/hopLift.mjs` の上下のずらしをアプリと同じ計算で試せる。PSD2Live 不要）
+- 完成PSDへの服の追加（`part add`。`--scale`/`--offset` で別サイズの絵も収められる）。上着は
+  **体に合わせて切り抜いてから入れる**（`art-clip.mjs`。ゆとり片側3px・線画は等倍のまま）
 - QA ゲート（`productionReady` は構造+表情登録の自動判定）
 
 ## 使用技術
@@ -213,6 +468,12 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
   - `.still2rig-psd/motion-preview/<セット名>/` の `frames.json` と `rig/*.png` を読み、`/api/hop-preview` で一覧・画像を返す
   - 上下のずらしはブラウザ側で `hopOffsetPx` / `hopOffsetDisplayPx` を使って毎コマ足す（アプリと同じ計算）
   - QA: `npm run preview:qa:hop`（`webui/scripts/run-hop-preview-qa.mjs`）
+- モデルの見た目ページ（`webui/model.html` + `webui/src/modelPreview.ts` + `webui/modelPreviewServer.mjs`）
+  - `assets/final/psd/*.psd` を読み、`/api/model-preview`（一覧）/ `/api/model-preview/<モデル名>`（レイヤー情報）/
+    `/api/model-preview/<モデル名>/layers/<番号>.png`（レイヤー画像）で返す。置き場は `LIVE2D4PSD_MODEL_PSD_ROOT` で変更可
+  - レイヤーは透明な余白を落として返し、画面側で1枚のキャンバスに重ねる（毎フレーム描き直さない）。
+    非表示レイヤーは描かない。持ち上げは `hopOffsetPx` / `hopOffsetDisplayPx`（アプリと同じ計算）
+  - QA: `npm run preview:qa:model`（`webui/scripts/run-model-preview-qa.mjs`）
 - Anime2.5 モーションビュー（`rigger.js` / `anime25Renderer.ts`）も残存
   - **注意**: Anime2.5 モーションビューは Live2D 命名の PSD を表示できない。Live2D PSD はレイヤー編集で確認する
 - Playwright QA: `npm run qa --workspace @live2d4psd/webui`（全35チェック合格）
@@ -237,7 +498,8 @@ See-through によるレイヤー分離 → QA ゲート付き PSD 組み立て�
 
 - Tauri デスクトップアプリ化（`docs/desktop-app-roadmap.md` の STEP 2-1 以降）
 - モデル管理 UI / 初回セットアップ画面
-- WebUI の Live2D 対応レンダラ（layer-contract 認識の合成ビュー）
+- WebUI の Live2D 対応レンダラ（layer-contract 認識の合成ビュー）。
+  完成 PSD を重ねる「モデルの見た目」ページは追加済みで、ジョブの途中状態を契約に沿って描く部分が未実装
 - Anime2.5 契約（`layer-map.json`）と `rigger.js` モーション系の完全削除（将来タスク）
 - 推論の正確な%プログレス（現状はステージ表示の方針）
 
@@ -597,14 +859,39 @@ NEXT ACTION:
 5. 腕パラメータができたら `src/motionDefinitions.mjs` に「バイバイ」を追加し、
    `motion build` → `motion validate` → `import-motions.mjs` → GIF で確認する。
 6. ジャンプ: 案A（アプリ側で上下にずらす）は実装済み（`src/hopLift.mjs`、`docs/hop-motion.md`）。
-   WebUI には**確認用の描画面**を追加済み（`webui/hop.html`、`npm run preview` →
-   「動きの確認」）。フレームは毎秒60コマで書き出した70コマを使う
+   2026-10-31 に**軽いジャンプ**へ調整した（頂点の浮き 70 → 40px、ずらし +72.5 → +42.5px。
+   時刻と姿勢は不変）。
+   WebUI には**確認用の描画面**を2つ追加済み（`webui/hop.html`＝動きの確認、
+   `webui/model.html`＝完成 PSD を重ねたモデルの見た目。どちらも `npm run preview` から開く）。
+   フレームは毎秒60コマで書き出した70コマを使う
    （`.still2rig-psd/psd2live-portable/render-hop-preview.mjs`）。残っているのは**アプリ側への配線だけ**で、
    モデルを描く画面で毎フレーム `model.y = baseY - hopOffsetDisplayPx(t, { displayHeight })` を適用する。
-   ただし Tauri アプリ（`desktop-app/`）にはまだモデルを描く画面自体が無いので、
-   配線はその画面の実装後になる（先に WebUI の合成ビューを Live2D モデルへ広げるのが早い）。
+   Tauri アプリ（`desktop-app/`）にはまだモデルを描く画面自体が無いので、配線はその画面の実装後になる
+   （`webui/src/modelPreview.ts` の「レイヤーを1枚に重ねる → その絵をずらして描く」手順がそのまま流用できる）。
    モデル内で完結させたい場合のみ、リグに `ParamBodyMoveY` を足す案Bへ進む。
    `hop` モーション自体は追加済みで、そのまま使える。
-7. それ以外の残タスクは 任意: 口 empty の完全自動化、Tauri デスクトップアプリ化、
+   **関節（膝・腕）を動かすのは未実施**（リグに腕・脚を回すパラメータが1つも無い）。トークンが
+   入ったら `docs/hop-motion.md`「関節でジャンプ感を出す」の設計どおりに `ParamArmLA/RA`・
+   `ParamKneeL/R` を作り（`docs/rig-motion-authoring.md` 段階4／4b）、`hop` に4本のカーブを足す。
+   その前に `measure-hop-ground.mjs` で `HOP_RIG_FEET_RISE_KEYS` を測り直すこと（膝を曲げると
+   沈み込みで足元が浮く量が変わる）。同じタイミングで **段階4c（胸の揺れ・`ParamBust` −15〜15＋
+   `DeformBust` (545,280)–(725,470)＋`DeformHem` (420,480)–(850,680)）** も入れられる。
+   胸は ±15px（画面 約6.6px）まで、裾はその 30%（±4.5px）、
+   踏み切り 0.22 秒と着地 0.46 秒の両方で振る設計（近似で脇の下の隙間 0px・裾の穴 0）。
+   枠の作り方と裾の重みは `docs/hop-motion.md`「作るもの」「裾がどこまで付いてくるか」。
+   膝と違い足元の高さは変わらないので、こちらは測り直し不要。
+7. ~~服を増やす~~ **絵が届いたので完了（2026-10-31）**: Tシャツの上に半袖シャツ、は
+   `.still2rig-psd/clothing/overshirt-3layer/step3-body/character-overshirtbody.psd`（**48層**）として
+   実データで完成した。層順は `Topwear → OverShirtSleeveL → OverShirtSleeveR → OverShirtBody → Neck`。
+   `part add --scale 0.47 --offset 375,186` を3回、`overlapsFacePixels` 0・検証8項目と構造QA6項目が
+   すべて true。3層を重ねた絵は1枚だった頃と見た目が同じ（差 0.02%・透明な隙間 0px）。
+   （袖を分ける前の1枚版 `overshirt-final/character-overshirt.psd`＝46層も残してある）。
+   **残りは2つ**:
+   - Cubism で `OverShirtSleeveL/R` を肩・上腕の回転の子に、`OverShirtBody` を
+     `DeformBodyZBreath` / `DeformBust` の配下に入れる（**トークンが要る**）。
+     支点は `docs/rig-motion-authoring.md` 段階4/4b の `ParamArmLA/RA` の回転中心を使う。
+   - 48層を採用するなら `src/finalAssets.mjs` の期待層数（45）を更新して `publish-final` を回す。
+   手順・数字・45層前提の箇所は `docs/clothing-layers.md`（切り分けは「2c.」）。
+8. それ以外の残タスクは 任意: 口 empty の完全自動化、Tauri デスクトップアプリ化、
    Anime2.5 契約の完全削除。
 完了判定は `npm test` と `self-test` を通すこと。新規画像による GPU 回帰テストは当面行わない。
