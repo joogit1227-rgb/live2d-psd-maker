@@ -24,22 +24,22 @@ class Pose {
 class SceneInput {
   const SceneInput(
     this.boneId,
-    this.rotationDeg,
+    this.rotationDeg, [
     this.expressionId,
     this.variantId,
-  );
+  ]);
   SceneInput.fromJson(Json json)
     : this(
         json['boneId'] as String,
         number(json['rotationDeg']),
-        json['expressionId'] as String,
-        json['variantId'] as String,
+        json['expressionId'] as String?,
+        json['variantId'] as String?,
       );
 
   final String boneId;
   final double rotationDeg;
-  final String expressionId;
-  final String variantId;
+  final String? expressionId;
+  final String? variantId;
 }
 
 typedef MeshDraw = ({
@@ -152,9 +152,9 @@ class Scene {
     );
   }
 
-  ({Map<String?, Pose> world, List<PartDraw> draws}) evaluate(
-    SceneInput input,
-  ) {
+  ({Map<String?, Pose> world, List<PartDraw> draws}) evaluate([
+    SceneInput? input,
+  ]) {
     final world = _bonePoses(input);
     final draws = <PartDraw>[];
     for (final part in _parts) {
@@ -164,14 +164,17 @@ class Scene {
       final expression = _expressions[id];
       var asset = part['assetId'] as String;
       if (expression != null) {
-        final variantId = input.expressionId == expression['id']
-            ? input.variantId
-            : expression['defaultVariantId'];
-        asset =
-            objects(
-                  expression['variants'],
-                ).firstWhere((variant) => variant['id'] == variantId)['assetId']
-                as String;
+        final requested = input?.expressionId == expression['id']
+            ? input?.variantId
+            : null;
+        final variants = objects(expression['variants']);
+        final variant = variants.firstWhere(
+          (variant) => variant['id'] == requested,
+          orElse: () => variants.firstWhere(
+            (variant) => variant['id'] == expression['defaultVariantId'],
+          ),
+        );
+        asset = variant['assetId'] as String;
       }
       final mesh = _meshes[id];
       draws.add((

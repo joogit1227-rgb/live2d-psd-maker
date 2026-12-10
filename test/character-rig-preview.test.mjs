@@ -40,3 +40,19 @@ test('Phase 1 evaluation composes parent poses and uses bind transforms for skin
     nearPoint(mesh.positions[index], expected);
   }
 });
+
+const selection = JSON.parse(readFileSync(new URL('expression-selection.json', fixture), 'utf8'));
+const expressionCharacter = structuredClone(character);
+expressionCharacter.expressions.find(expression => expression.id === selection.expressionId)
+  .defaultVariantId = selection.defaultVariantId;
+const expressionScene = createScene(expressionCharacter);
+
+for (const { label, selection: expressionInput, assetId } of selection.cases) {
+  test('Phase 1 expression selection: ' + label, () => {
+    const frame = expressionInput === null
+      ? expressionScene.evaluate()
+      : expressionScene.evaluate({ boneId: 'hinge', rotationDeg: 0, ...expressionInput });
+    assert.equal(frame.draws.find(part => part.id === selection.partId).assetId, assetId);
+    assert.equal(frame.draws.find(part => part.id === 'torso').assetId, 'torso');
+  });
+}

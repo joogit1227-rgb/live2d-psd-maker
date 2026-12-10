@@ -1,0 +1,15 @@
+{
+  "expressionId": "blink",
+  "defaultVariantId": "closed",
+  "partId": "eye",
+  "cases": [
+    { "label": "known channel and variant", "selection": { "expressionId": "blink", "variantId": "open" }, "assetId": "eye-open" },
+    { "label": "unknown channel", "selection": { "expressionId": "unknown", "variantId": "open" }, "assetId": "eye-closed" },
+    { "label": "unknown variant", "selection": { "expressionId": "blink", "variantId": "unknown" }, "assetId": "eye-closed" },
+    { "label": "variant without channel", "selection": { "variantId": "open" }, "assetId": "eye-closed" },
+    { "label": "channel without variant", "selection": { "expressionId": "blink" }, "assetId": "eye-closed" },
+    { "label": "no expression fields", "selection": {}, "assetId": "eye-closed" },
+    { "label": "null expression fields", "selection": { "expressionId": null, "variantId": null }, "assetId": "eye-closed" },
+    { "label": "no controls", "selection": null, "assetId": "eye-closed" }
+  ]
+}

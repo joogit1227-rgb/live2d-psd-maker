@@ -1,0 +1,15 @@
+{
+  "baseFixture": "character.json",
+  "meshId": "limb-mesh",
+  "vertexIndex": 2,
+  "vertex": { "x": 3, "y": 8, "u": 0, "v": 1, "weights": [{ "boneId": "root", "value": 1 }] },
+  "boneId": "hinge",
+  "crossingDeg": 69.44395478041653,
+  "poses": [
+    { "rotationDeg": 0, "areaSign": 1 },
+    { "rotationDeg": 60, "areaSign": 1 },
+    { "rotationDeg": 69, "areaSign": 1 },
+    { "rotationDeg": 70, "areaSign": -1 },
+    { "rotationDeg": 90, "areaSign": -1 }
+  ]
+}

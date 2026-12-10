@@ -36,11 +36,18 @@ Pixel 8 AVDを起動し、`flutter devices` で `emulator-5554` が認識され�
 - 両環境で、親から子の変換、ウェイトで混合する前の初期姿勢への変換、表示順、表情差分の割り当てを同じ共通データで評価する。ユーザー操作による更新と再表示を除き、プレビューに連続描画用のタイマーはない。AndroidはOSの画面更新に従う。
 - 小型素材の描画と操作を両環境で確認し、Phase 1は完了。後続開発にはPixiJSとFlutter Canvas・drawVerticesを使う。Android実機の性能は未測定で、Phase 10Aの受け入れ時に判定する。
 
+### 共通の表情選択仕様
+
+有効な共通データを評価する際、表情が設定されたパーツは、そのチャンネルの `id` が入力の `expressionId` と一致し、`variantId` がそのチャンネルに存在する場合に指定の差分を使う。未知のID、別のチャンネルの指定、省略、`null` の場合は、そのパーツのチャンネルで宣言した `defaultVariantId` を使う。表情が設定されていないパーツは `part.assetId` を使う。キャラクターJSONのスキーマに変更はない。
+
+両環境の照合結果とPixel 8エミュレーターでの代表負荷計測を[最終技術検証](character-rig-phase-1-technical-verification.md)に記録した。
+
 ## 確認コマンド
 
 ~~~powershell
 npm run check
 dart character-rig/phase1/flutter/tool/check_scene.dart
+node character-rig/phase1/validation/verify-math.mjs
 node character-rig/phase1/desktop/verify-browser.mjs --measure
 node character-rig/phase1/desktop/verify-browser.mjs --measure --chrome
 .\character-rig\phase1\run-android.ps1 -BuildOnly
@@ -53,7 +60,7 @@ node character-rig/phase1/verify-android.mjs emulator-5554
 
 | 環境 | 結果 |
 |---|---|
-| Node・Dart | `npm run check` は既存179件と新規2件の181件および自己診断6項目が通過。Dartで共通期待値と親の回転を照合。Flutter試験アプリの `flutter analyze --no-pub lib` に指摘なし |
+| Node・Dart | `npm run check` は既存181件と表情選択の回帰8件、自己診断6項目が通過。JavaScriptとDartの数値98条件と表情選択8条件を照合。Flutter試験アプリの `flutter analyze --no-pub lib` に指摘なし |
 | Windows | Viteのビルド成功。Chromium（SwiftShader）とChrome（RTX 5060 Ti）にて、0 ms・500 msの切替、角度、目、剛体・メッシュの切替、半透明と重なり順をUI操作と画素比較で確認 |
 | Androidエミュレーター | Pixel 8のAndroid 15（API 35）、Flutter 3.44.4のx64デバッグAPKで実施。インストール、基準姿勢、スライダー、目とメッシュのスイッチ、画素比較、背景・復帰が成功。機内モードでWi-Fiを切った状態でも同じ試験が通過し、試験後に設定を復元した |
 | Android物理端末 | A142（Android API 36）にARM64デバッグAPKをインストールし、コールド起動を確認。0 ms・500 msの操作、角度表示、目の開閉、剛体とウェイト付きメッシュの画素比較が成功。ユーザーも同じ実機で操作できることを確認 |

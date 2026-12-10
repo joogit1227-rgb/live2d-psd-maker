@@ -46,8 +46,11 @@ export function createScene(character) {
       const world = bonePoses(input);
       const draws = parts.filter(part => part.visible && part.opacity > 0).map(part => {
         const expression = expressions.get(part.id);
-        const variant = expression && expression.variants.find(item =>
-          item.id === (input.expressionId === expression.id ? input.variantId : expression.defaultVariantId));
+        const requested = input?.expressionId === expression?.id ? input?.variantId : null;
+        const variant = expression && (
+          expression.variants.find(item => item.id === requested) ??
+          expression.variants.find(item => item.id === expression.defaultVariantId)
+        );
         const mesh = meshes.get(part.id);
         const pose = imagePose(part, world);
         const output = { id: part.id, assetId: variant?.assetId ?? part.assetId, opacity: part.opacity, pose };
