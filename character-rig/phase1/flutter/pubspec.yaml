@@ -1,0 +1,14 @@
+name: phase1_rig_preview
+description: Independent character preview for the Phase 1 rendering evaluation
+publish_to: none
+version: 1.0.0+1
+environment:
+  sdk: ^3.12.2
+dependencies:
+  flutter:
+    sdk: flutter
+flutter:
+  assets:
+    - assets/fixture/character.json
+    - assets/fixture/vectors.json
+    - assets/fixture/assets/

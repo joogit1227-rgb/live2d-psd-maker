@@ -1,0 +1,8 @@
+{
+  "name": "character-rig-pixi-preview",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "pixi.js": "8.21.0"
+  }
+}
