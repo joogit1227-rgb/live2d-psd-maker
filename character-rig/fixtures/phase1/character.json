@@ -1,0 +1,166 @@
+{
+  "schemaVersion": 1,
+  "id": "phase1-shapes",
+  "canvas": {
+    "width": 64,
+    "height": 64
+  },
+  "requiredFeatures": [
+    "parts",
+    "bones",
+    "meshes",
+    "expressions"
+  ],
+  "assets": [
+    {
+      "id": "torso",
+      "path": "assets/torso.png",
+      "byteLength": 79,
+      "sha256": "039c99e8b84b7c4a0457767ee7be00e2dccd2b709c7aad5f2286e0d41f856f04"
+    },
+    {
+      "id": "limb",
+      "path": "assets/limb.png",
+      "byteLength": 97,
+      "sha256": "daf6c4bddba4763f3bf45da1e77dfff4ef9270f91f919d5a702b390d6656ddcc"
+    },
+    {
+      "id": "eye-open",
+      "path": "assets/eye-open.png",
+      "byteLength": 85,
+      "sha256": "b9935dbbb4a814c71b01fc40307e5c12ed052bab0e19b61fee0fd4b68ca8629b"
+    },
+    {
+      "id": "eye-closed",
+      "path": "assets/eye-closed.png",
+      "byteLength": 78,
+      "sha256": "cfd7265a46b169610e666f5a4c59969ee5a1db0bededd24941f12de195d270f8"
+    }
+  ],
+  "parts": [
+    {
+      "id": "limb",
+      "assetId": "limb",
+      "boneId": "hinge",
+      "drawOrder": 10,
+      "visible": true,
+      "opacity": 1,
+      "x": 0,
+      "y": 0,
+      "pivotX": 0,
+      "pivotY": 0
+    },
+    {
+      "id": "eye",
+      "assetId": "eye-open",
+      "boneId": "root",
+      "drawOrder": 20,
+      "visible": true,
+      "opacity": 1,
+      "x": 1,
+      "y": -4,
+      "pivotX": 0,
+      "pivotY": 0
+    },
+    {
+      "id": "torso",
+      "assetId": "torso",
+      "boneId": "root",
+      "drawOrder": 0,
+      "visible": true,
+      "opacity": 1,
+      "x": 0,
+      "y": 0,
+      "pivotX": 4,
+      "pivotY": 4
+    }
+  ],
+  "bones": [
+    {
+      "id": "root",
+      "parentId": null,
+      "x": 32,
+      "y": 24,
+      "rotationDeg": 0
+    },
+    {
+      "id": "hinge",
+      "parentId": "root",
+      "x": 12,
+      "y": 0,
+      "rotationDeg": 0
+    }
+  ],
+  "meshes": [
+    {
+      "id": "limb-mesh",
+      "partId": "limb",
+      "vertices": [
+        {
+          "x": 0,
+          "y": 0,
+          "u": 0,
+          "v": 0,
+          "weights": [
+            {
+              "boneId": "root",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "x": 8,
+          "y": 0,
+          "u": 1,
+          "v": 0,
+          "weights": [
+            {
+              "boneId": "hinge",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "x": 0,
+          "y": 8,
+          "u": 0,
+          "v": 1,
+          "weights": [
+            {
+              "boneId": "root",
+              "value": 0.5
+            },
+            {
+              "boneId": "hinge",
+              "value": 0.5
+            }
+          ]
+        }
+      ],
+      "triangles": [
+        [
+          0,
+          1,
+          2
+        ]
+      ]
+    }
+  ],
+  "expressions": [
+    {
+      "id": "blink",
+      "partId": "eye",
+      "defaultVariantId": "open",
+      "variants": [
+        {
+          "id": "open",
+          "assetId": "eye-open"
+        },
+        {
+          "id": "closed",
+          "assetId": "eye-closed"
+        }
+      ]
+    }
+  ]
+}

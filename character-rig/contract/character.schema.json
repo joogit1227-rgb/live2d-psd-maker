@@ -1,0 +1,144 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Independent 2D character, version 1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "id", "canvas", "requiredFeatures", "assets", "parts", "bones", "meshes", "expressions"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+    "canvas": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["width", "height"],
+      "properties": {
+        "width": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "height": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+      }
+    },
+    "requiredFeatures": {
+      "type": "array",
+      "items": { "enum": ["parts", "bones", "meshes", "expressions"] }
+    },
+    "assets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "path", "byteLength", "sha256"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+          "path": { "type": "string", "pattern": "^assets/(?:[a-z0-9][a-z0-9_-]*/)*[a-z0-9][a-z0-9_-]*\\.png$" },
+          "byteLength": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+          "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+        }
+      }
+    },
+    "parts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "assetId", "boneId", "drawOrder", "visible", "opacity", "x", "y", "pivotX", "pivotY"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+          "assetId": { "type": "string" },
+          "boneId": { "type": ["string", "null"] },
+          "drawOrder": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+          "visible": { "type": "boolean" },
+          "opacity": { "type": "number", "minimum": 0, "maximum": 1 },
+          "x": { "type": "number" },
+          "y": { "type": "number" },
+          "pivotX": { "type": "number" },
+          "pivotY": { "type": "number" }
+        }
+      }
+    },
+    "bones": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "parentId", "x", "y", "rotationDeg"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+          "parentId": { "type": ["string", "null"] },
+          "roleId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+          "x": { "type": "number" },
+          "y": { "type": "number" },
+          "rotationDeg": { "type": "number" }
+        }
+      }
+    },
+    "meshes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "partId", "vertices", "triangles"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+          "partId": { "type": "string" },
+          "vertices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["x", "y", "u", "v", "weights"],
+              "properties": {
+                "x": { "type": "number" },
+                "y": { "type": "number" },
+                "u": { "type": "number", "minimum": 0, "maximum": 1 },
+                "v": { "type": "number", "minimum": 0, "maximum": 1 },
+                "weights": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["boneId", "value"],
+                    "properties": {
+                      "boneId": { "type": "string" },
+                      "value": { "type": "number", "minimum": 0, "maximum": 1 }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "triangles": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
+            }
+          }
+        }
+      }
+    },
+    "expressions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "partId", "defaultVariantId", "variants"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+          "partId": { "type": "string" },
+          "defaultVariantId": { "type": "string" },
+          "variants": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "assetId"],
+              "properties": {
+                "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+                "assetId": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

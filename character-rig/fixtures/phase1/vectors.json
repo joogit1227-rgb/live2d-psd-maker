@@ -1,0 +1,79 @@
+{
+  "characterId": "phase1-shapes",
+  "drawOrder": [
+    "torso",
+    "limb",
+    "eye"
+  ],
+  "tolerancePx": 0.5,
+  "samples": [
+    {
+      "timeMs": 0,
+      "input": {
+        "boneId": "hinge",
+        "rotationDeg": 0,
+        "expressionId": "blink",
+        "variantId": "open"
+      },
+      "expected": {
+        "boneOrigin": [
+          44,
+          24
+        ],
+        "rigidPoint": [
+          52,
+          24
+        ],
+        "meshVertices": [
+          [
+            44,
+            24
+          ],
+          [
+            52,
+            24
+          ],
+          [
+            44,
+            32
+          ]
+        ],
+        "expressionAssetId": "eye-open"
+      }
+    },
+    {
+      "timeMs": 500,
+      "input": {
+        "boneId": "hinge",
+        "rotationDeg": 90,
+        "expressionId": "blink",
+        "variantId": "closed"
+      },
+      "expected": {
+        "boneOrigin": [
+          44,
+          24
+        ],
+        "rigidPoint": [
+          44,
+          32
+        ],
+        "meshVertices": [
+          [
+            44,
+            24
+          ],
+          [
+            44,
+            32
+          ],
+          [
+            40,
+            28
+          ]
+        ],
+        "expressionAssetId": "eye-closed"
+      }
+    }
+  ]
+}
