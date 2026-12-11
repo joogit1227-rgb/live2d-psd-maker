@@ -6,6 +6,23 @@ typedef Point = ({double x, double y});
 List<Json> objects(dynamic value) => (value as List).cast<Json>();
 double number(dynamic value) => (value as num).toDouble();
 
+void requireSupportedFeatures(Json character) {
+  const supported = {
+    'parts',
+    'bones',
+    'meshes',
+    'expressions',
+    'partTransforms',
+  };
+  if (character['schemaVersion'] != 1 ||
+      character['requiredFeatures'] is! List ||
+      (character['requiredFeatures'] as List).any(
+        (value) => !supported.contains(value),
+      )) {
+    throw const FormatException('Unsupported character features');
+  }
+}
+
 class Pose {
   const Pose(this.x, this.y, this.angle);
   final double x;
@@ -52,11 +69,14 @@ typedef PartDraw = ({
   String assetId,
   double opacity,
   Pose pose,
+  double scaleX,
+  double scaleY,
   MeshDraw? mesh,
 });
 
 class Scene {
   Scene(this.character) {
+    requireSupportedFeatures(character);
     for (final bone in objects(character['bones'])) {
       _bones[bone['id'] as String] = bone;
     }
@@ -115,12 +135,28 @@ class Scene {
   Pose _imagePose(Json part, Map<String?, Pose> world) {
     final bone = world[part['boneId'] as String?]!;
     final anchor = bone.map(number(part['x']), number(part['y']));
+    final transform = part['transform'] as Json?;
+    final angle =
+        bone.angle +
+        (transform == null ? 0.0 : number(transform['rotationDeg'])) *
+            math.pi /
+            180;
+    final (sx, sy) = _imageScale(part);
     final topLeft = Pose(
       anchor.x,
       anchor.y,
-      bone.angle,
-    ).map(-number(part['pivotX']), -number(part['pivotY']));
-    return Pose(topLeft.x, topLeft.y, bone.angle);
+      angle,
+    ).map(-number(part['pivotX']) * sx, -number(part['pivotY']) * sy);
+    return Pose(topLeft.x, topLeft.y, angle);
+  }
+
+  (double, double) _imageScale(Json part) {
+    final transform = part['transform'] as Json?;
+    if (transform == null) return (1, 1);
+    return (
+      number(transform['scaleX']) * (transform['flipX'] == true ? -1 : 1),
+      number(transform['scaleY']),
+    );
   }
 
   MeshDraw _deform(Json mesh, Pose image, Map<String?, Pose> world) {
@@ -177,11 +213,14 @@ class Scene {
         asset = variant['assetId'] as String;
       }
       final mesh = _meshes[id];
+      final (scaleX, scaleY) = _imageScale(part);
       draws.add((
         id: id,
         assetId: asset,
         opacity: opacity,
         pose: _imagePose(part, world),
+        scaleX: scaleX,
+        scaleY: scaleY,
         mesh: mesh == null ? null : _deform(mesh, _bindImages[id]!, world),
       ));
     }

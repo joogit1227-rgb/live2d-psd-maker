@@ -1,0 +1,339 @@
+import { createEditorCanvas } from './editorCanvas.mjs';
+import {
+  changePivot, editProject, exportRuntime, makePart, newProject, parseProject, readImage,
+  redo, serializeProject, undo, validPlacement, writeProject,
+} from '../../phase2a/project.mjs';
+
+const el = id => document.getElementById(id);
+const partFields = el('part-fields');
+const groupFields = el('group-fields');
+let project = newProject(), saved = project, selection = null, preview = null;
+let busy = false, fileHandle = null, canvas;
+const unsaved = () => project !== saved;
+const status = message => { el('status').textContent = message; };
+const selectedPart = () => project.present.parts.find(part => part.id === selection);
+const selectedGroup = () => project.present.groups.find(group => group.id === selection);
+const busyButtons = ['new', 'open', 'save', 'export', 'import-original', 'import-parts', 'group'];
+
+function draw() {
+  const state = preview ? { ...project.present, parts: project.present.parts
+    .map(part => part.id === preview.id ? preview : part) } : project.present;
+  canvas.render(state, project.assets, selection);
+}
+
+function layerButton(item, label, type) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = type;
+  button.textContent = label;
+  button.setAttribute('aria-pressed', String(selection === item.id));
+  button.addEventListener('click', () => select(item.id));
+  return button;
+}
+
+function refresh() {
+  const { parts, groups, original } = project.present;
+  const list = el('layers');
+  const rows = [];
+  const partRow = part => layerButton(part, part.name + (part.locked ? '（ロック）' :
+    part.visible ? '' : '（非表示）'), part.groupId ? 'child' : '');
+  const remaining = new Map(groups.map(group => [group.id, group]));
+  for (const part of parts.toReversed()) {
+    if (remaining.has(part.groupId)) {
+      const group = remaining.get(part.groupId);
+      rows.push(layerButton(group, group.name, 'group'));
+      remaining.delete(part.groupId);
+    }
+    rows.push(partRow(part));
+  }
+  for (const group of remaining.values()) rows.push(layerButton(group, group.name, 'group'));
+  list.replaceChildren(...rows);
+  const part = selectedPart();
+  const group = selectedGroup();
+  partFields.hidden = !part;
+  groupFields.hidden = !group;
+  el('no-selection').hidden = Boolean(part || group);
+  if (part) {
+    const fields = partFields.elements;
+    const groupSelect = fields.namedItem('groupId');
+    groupSelect.replaceChildren(new Option('なし', ''), ...groups.map(item => new Option(item.name, item.id)));
+    const values = { ...part, ...part.transform, opacity: part.opacity * 100, groupId: part.groupId ?? '' };
+    for (const field of partFields.querySelectorAll('input,select')) {
+      if (field.type === 'checkbox') field.checked = values[field.name];
+      else field.value = values[field.name];
+    }
+    el('transform-fields').disabled = part.locked || busy;
+  }
+  if (group) groupFields.elements.namedItem('name').value = group.name;
+  el('original-fields').disabled = !original || busy;
+  if (original) {
+    el('original-visible').checked = original.visible;
+    el('original-layer').value = original.layer;
+    el('original-opacity').value = original.opacity * 100;
+  }
+  for (const id of busyButtons) el(id).disabled = busy;
+  el('undo').disabled = busy || project.past.length === 0;
+  el('redo').disabled = busy || project.future.length === 0;
+  for (const id of ['delete', 'up', 'down']) el(id).disabled = busy || !selection;
+  el('dirty').textContent = unsaved() ? '未保存' : '';
+  draw();
+}
+
+function select(id) { selection = id; refresh(); }
+function adopt(next) {
+  project = next;
+  if (!selectedPart() && !selectedGroup()) selection = null;
+  preview = null;
+  refresh();
+}
+function update(change, images) { adopt(editProject(project, change, images)); }
+
+async function operation(action) {
+  if (busy) return;
+  busy = true;
+  refresh();
+  try { await action(); }
+  catch (error) {
+    status(error.name === 'AbortError' ? '操作をキャンセルしました。' : '操作できませんでした。' + error.message);
+  } finally { busy = false; refresh(); }
+}
+
+function download(file, name) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(file);
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+const pickerType = { description: 'キャラクター編集プロジェクト', accept: { 'application/json': ['.rigproject'] } };
+
+async function save() {
+  const file = serializeProject(project);
+  if (!window.showSaveFilePicker) {
+    download(file, project.id + '.rigproject');
+    status('ダウンロードを開始しました。保存先とファイルを確認してください。');
+    return false;
+  }
+  const handle = fileHandle ?? await window.showSaveFilePicker({
+    suggestedName: project.id + '.rigproject', types: [pickerType],
+  });
+  await writeProject(handle, file);
+  fileHandle = handle;
+  saved = project;
+  status('プロジェクトを保存しました。');
+  return true;
+}
+
+async function canReplace() {
+  if (!unsaved()) return true;
+  const dialog = el('unsaved');
+  dialog.returnValue = 'cancel';
+  const choice = new Promise(resolve => dialog.addEventListener('close', () => resolve(dialog.returnValue), { once: true }));
+  dialog.showModal();
+  switch (await choice) {
+    case 'discard': return true;
+    case 'save': return save();
+    default: return false;
+  }
+}
+
+async function open(file, handle) {
+  const next = await parseProject(file);
+  await canvas.prepare(Object.values(next.assets));
+  saved = next;
+  fileHandle = handle;
+  selection = null;
+  adopt(next);
+  canvas.fit();
+  status('プロジェクトを開きました。');
+}
+
+function chooseFile(id) {
+  const input = el(id);
+  input.value = '';
+  input.click();
+}
+
+function editPart(part, diff) {
+  let next = { ...part, transform: { ...part.transform } };
+  for (const [key, value] of Object.entries(diff)) {
+    if (Object.hasOwn(next.transform, key)) next.transform[key] = value;
+    else if (key !== 'pivotX' && key !== 'pivotY') next[key] = value;
+  }
+  if ('pivotX' in diff || 'pivotY' in diff) {
+    next = changePivot(next, diff.pivotX ?? next.pivotX, diff.pivotY ?? next.pivotY);
+  }
+  if (!next.name.trim() || !validPlacement(next, project.assets[next.assetId])) throw new Error('名前または配置の値が無効です。');
+  return next;
+}
+
+function insertPart(parts, part) {
+  const index = part.groupId ? parts.findLastIndex(item => item.groupId === part.groupId) : -1;
+  parts.splice(index < 0 ? parts.length : index + 1, 0, part);
+}
+
+function commitPart(next) {
+  update(state => {
+    const index = state.parts.findIndex(part => part.id === next.id);
+    if (state.parts[index].groupId === next.groupId) state.parts[index] = next;
+    else {
+      state.parts.splice(index, 1);
+      insertPart(state.parts, next);
+    }
+  });
+}
+
+function shiftLayer(direction) {
+  const part = selectedPart(), group = selectedGroup();
+  update(state => {
+    const blocks = [];
+    for (const item of state.parts) {
+      const last = blocks.at(-1);
+      if (item.groupId && last?.[0].groupId === item.groupId) last.push(item);
+      else blocks.push([item]);
+    }
+    const index = blocks.findIndex(block => group ? block[0].groupId === group.id : block.some(item => item.id === part?.id));
+    if (index < 0) return;
+    if (part?.groupId) {
+      const block = blocks[index], at = block.findIndex(item => item.id === part.id);
+      if (block[at + direction]) [block[at], block[at + direction]] = [block[at + direction], block[at]];
+    } else if (blocks[index + direction]) {
+      [blocks[index], blocks[index + direction]] = [blocks[index + direction], blocks[index]];
+    }
+    state.parts = blocks.flat();
+  });
+}
+
+async function init() {
+  canvas = await createEditorCanvas(el('viewport'), {
+    busy: () => busy,
+    zoom: value => { el('zoom').value = Math.round(value * 100) + '％'; },
+    select,
+    preview(part, diff) {
+      try { preview = editPart(part, diff); draw(); }
+      catch { preview = null; draw(); }
+    },
+    finish(commit) {
+      const next = preview;
+      preview = null;
+      if (commit && next) commitPart(next);
+      else refresh();
+    },
+  });
+  refresh();
+  canvas.fit();
+  status('原画やパーツを取り込めます。ホイールで拡大・縮小、Space＋ドラッグで表示位置を移動します。');
+
+  el('new').onclick = () => operation(async () => {
+    if (!await canReplace()) return;
+    const next = newProject();
+    saved = next;
+    fileHandle = null;
+    selection = null;
+    adopt(next);
+    canvas.fit();
+    status('新規プロジェクトを作成しました。');
+  });
+  el('open').onclick = () => {
+    if (!window.showOpenFilePicker) { chooseFile('project-file'); return; }
+    operation(async () => {
+      const [handle] = await window.showOpenFilePicker({ types: [pickerType] });
+      if (await canReplace()) await open(await handle.getFile(), handle);
+    });
+  };
+  el('project-file').onchange = event => {
+    const [file] = event.target.files;
+    if (file) operation(async () => { if (await canReplace()) await open(file, null); });
+  };
+  el('save').onclick = () => operation(save);
+  el('export').onclick = () => operation(async () => {
+    download(await exportRuntime(project), project.id + '.rigpreview');
+    status('Flutter用ファイルのダウンロードを開始しました。');
+  });
+  el('import-original').onclick = () => chooseFile('original-file');
+  el('import-parts').onclick = () => chooseFile('parts-file');
+  el('original-file').onchange = event => {
+    const [file] = event.target.files;
+    if (!file) return;
+    operation(async () => {
+      const asset = await readImage(file);
+      await canvas.prepare([asset]);
+      const fit = !project.present.original && project.present.parts.length === 0;
+      update(state => {
+        if (fit) state.canvas = { width: asset.width, height: asset.height };
+        state.original = { assetId: asset.id, visible: true, opacity: 0.5, layer: 'back' };
+      }, [asset]);
+      if (fit) canvas.fit();
+      status('原画を読み込みました。');
+    });
+  };
+  el('parts-file').onchange = event => {
+    const files = Array.from(event.target.files);
+    if (!files.length) return;
+    operation(async () => {
+      const assets = [];
+      for (const file of files) assets.push(await readImage(file));
+      await canvas.prepare(assets);
+      const parts = assets.map(asset => makePart(asset, project.present.canvas));
+      const group = selectedGroup();
+      selection = parts.at(-1).id;
+      update(state => {
+        for (const part of parts) insertPart(state.parts, { ...part, groupId: group?.id ?? null });
+      }, assets);
+      status(parts.length + '枚のパーツを取り込みました。');
+    });
+  };
+  el('group').onclick = () => {
+    selection = 'group-' + crypto.randomUUID();
+    update(state => state.groups.push({ id: selection, name: 'グループ ' + (state.groups.length + 1) }));
+  };
+  el('delete').onclick = () => update(state => {
+    const group = selectedGroup();
+    if (group) {
+      state.groups = state.groups.filter(item => item.id !== selection);
+      state.parts = state.parts.map(part => part.groupId === selection ? { ...part, groupId: null } : part);
+    } else state.parts = state.parts.filter(part => part.id !== selection);
+  });
+  el('up').onclick = () => shiftLayer(1);
+  el('down').onclick = () => shiftLayer(-1);
+  el('undo').onclick = () => adopt(undo(project));
+  el('redo').onclick = () => adopt(redo(project));
+  el('fit').onclick = canvas.fit;
+  el('actual').onclick = canvas.actual;
+  for (const form of [partFields, groupFields]) form.onsubmit = event => event.preventDefault();
+  partFields.onchange = event => {
+    if (busy) return;
+    const field = event.target;
+    const value = field.type === 'checkbox' ? field.checked : field.type === 'number' ? field.valueAsNumber : field.value;
+    try {
+      commitPart(editPart(selectedPart(), { [field.name]: field.name === 'opacity' ? value / 100 :
+        field.name === 'groupId' ? value || null : value }));
+    } catch (error) { status(error.message); refresh(); }
+  };
+  groupFields.onchange = event => {
+    if (busy) return;
+    const name = event.target.value.trim();
+    if (name) update(state => { state.groups.find(group => group.id === selection).name = name; });
+    else refresh();
+  };
+  el('original-fields').onchange = () => {
+    if (busy) return;
+    const value = el('original-opacity').valueAsNumber / 100;
+    if (!(value >= 0 && value <= 1)) { refresh(); return; }
+    update(state => Object.assign(state.original, { opacity: value,
+      visible: el('original-visible').checked, layer: el('original-layer').value }));
+  };
+  window.addEventListener('beforeunload', event => {
+    if (unsaved()) { event.preventDefault(); event.returnValue = ''; }
+  });
+  window.addEventListener('keydown', event => {
+    if (busy || event.target.closest?.('input,select,textarea,dialog')) return;
+    if ((event.ctrlKey || event.metaKey) && ['z', 'y'].includes(event.key.toLowerCase())) {
+      event.preventDefault();
+      adopt(event.shiftKey || event.key.toLowerCase() === 'y' ? redo(project) : undo(project));
+    }
+  });
+}
+
+init().catch(error => { status('編集画面を開けませんでした。' + error.message); console.error(error); });

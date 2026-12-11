@@ -2,6 +2,7 @@ import { Application, Assets, MeshSimple, Sprite } from 'pixi.js';
 import character from '../../fixtures/phase1/character.json';
 import vectors from '../../fixtures/phase1/vectors.json';
 import { createScene } from './scene.mjs';
+import { placeSprite } from './spritePlacement.mjs';
 
 const viewport = document.querySelector('#viewport');
 const controls = document.querySelector('#controls');
@@ -59,9 +60,7 @@ async function start() {
       const useMesh = Boolean(entry.mesh && deform.checked);
       entry.sprite.visible = !useMesh;
       entry.sprite.texture = texture;
-      entry.sprite.alpha = part.opacity;
-      entry.sprite.position.set(part.pose.x, part.pose.y);
-      entry.sprite.rotation = part.pose.angle;
+      placeSprite(entry.sprite, part);
       if (entry.mesh) {
         entry.mesh.visible = useMesh;
         if (useMesh) {

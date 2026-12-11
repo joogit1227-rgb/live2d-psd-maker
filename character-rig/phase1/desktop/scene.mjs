@@ -1,3 +1,5 @@
+import { requireSupportedCharacter } from '../../contract/characterValidation.mjs';
+
 const identity = { x: 0, y: 0, angle: 0 };
 
 export function transformPoint(pose, x, y) {
@@ -10,7 +12,23 @@ function inversePoint(pose, x, y) {
   return transformPoint({ ...identity, angle: -pose.angle }, x - pose.x, y - pose.y);
 }
 
+export const neutralTransform = Object.freeze({ rotationDeg: 0, scaleX: 1, scaleY: 1, flipX: false });
+
+export function imageTransform(part, bone = identity) {
+  const { rotationDeg, scaleX, scaleY, flipX } = part.transform ?? neutralTransform;
+  const [x, y] = transformPoint(bone, part.x, part.y);
+  const angle = bone.angle + rotationDeg * Math.PI / 180;
+  const signedX = flipX ? -scaleX : scaleX;
+  const [left, top] = transformPoint({ x, y, angle }, -part.pivotX * signedX, -part.pivotY * scaleY);
+  return { pose: { x: left, y: top, angle }, scaleX: signedX, scaleY };
+}
+
+export function imagePoint(draw, x, y) {
+  return transformPoint(draw.pose, x * draw.scaleX, y * draw.scaleY);
+}
+
 export function createScene(character) {
+  requireSupportedCharacter(character);
   const bones = new Map(character.bones.map(bone => [bone.id, bone]));
   const meshes = new Map(character.meshes.map(mesh => [mesh.partId, mesh]));
   const expressions = new Map(character.expressions.map(expression => [expression.partId, expression]));
@@ -32,15 +50,8 @@ export function createScene(character) {
     return world;
   }
 
-  function imagePose(part, world) {
-    const bone = world.get(part.boneId);
-    const [x, y] = transformPoint(bone, part.x, part.y);
-    const [left, top] = transformPoint({ x, y, angle: bone.angle }, -part.pivotX, -part.pivotY);
-    return { x: left, y: top, angle: bone.angle };
-  }
-
   const bind = bonePoses();
-  const bindImages = new Map(parts.map(part => [part.id, imagePose(part, bind)]));
+  const bindImages = new Map(parts.map(part => [part.id, imageTransform(part, bind.get(part.boneId)).pose]));
   return {
     evaluate(input) {
       const world = bonePoses(input);
@@ -52,8 +63,8 @@ export function createScene(character) {
           expression.variants.find(item => item.id === expression.defaultVariantId)
         );
         const mesh = meshes.get(part.id);
-        const pose = imagePose(part, world);
-        const output = { id: part.id, assetId: variant?.assetId ?? part.assetId, opacity: part.opacity, pose };
+        const output = { id: part.id, assetId: variant?.assetId ?? part.assetId, opacity: part.opacity,
+          ...imageTransform(part, world.get(part.boneId)) };
         if (!mesh) return output;
         const positions = mesh.vertices.map(vertex => {
           const rest = transformPoint(bindImages.get(part.id), vertex.x, vertex.y);

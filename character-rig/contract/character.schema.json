@@ -18,7 +18,7 @@
     },
     "requiredFeatures": {
       "type": "array",
-      "items": { "enum": ["parts", "bones", "meshes", "expressions"] }
+      "items": { "enum": ["parts", "bones", "meshes", "expressions", "partTransforms"] }
     },
     "assets": {
       "type": "array",
@@ -50,7 +50,18 @@
           "x": { "type": "number" },
           "y": { "type": "number" },
           "pivotX": { "type": "number" },
-          "pivotY": { "type": "number" }
+          "pivotY": { "type": "number" },
+          "transform": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["rotationDeg", "scaleX", "scaleY", "flipX"],
+            "properties": {
+              "rotationDeg": { "type": "number", "minimum": -360, "maximum": 360 },
+              "scaleX": { "type": "number", "minimum": 0.000001, "maximum": 10000 },
+              "scaleY": { "type": "number", "minimum": 0.000001, "maximum": 10000 },
+              "flipX": { "type": "boolean" }
+            }
+          }
         }
       }
     },

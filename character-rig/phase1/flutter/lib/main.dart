@@ -9,6 +9,7 @@ import 'scene.dart';
 
 const _canvasColor = Color(0xfff4f5f8);
 const _fixture = 'assets/fixture/';
+const _staticPlacement = bool.fromEnvironment('RIG_STATIC_PLACEMENT');
 
 void main() => runApp(
   MaterialApp(
@@ -38,14 +39,15 @@ class _PreviewState extends State<Preview> {
     final character =
         jsonDecode(await rootBundle.loadString('${_fixture}character.json'))
             as Json;
-    final vectors =
-        jsonDecode(await rootBundle.loadString('${_fixture}vectors.json'))
-            as Json;
-    if (character['schemaVersion'] != 1 ||
-        vectors['characterId'] != character['id']) {
+    requireSupportedFeatures(character);
+    final vectors = _staticPlacement
+        ? null
+        : jsonDecode(await rootBundle.loadString('${_fixture}vectors.json'))
+              as Json;
+    if (vectors != null && vectors['characterId'] != character['id']) {
       throw const FormatException('Incorrect preview fixture');
     }
-    final samples = objects(vectors['samples']);
+    final samples = vectors == null ? <Json>[] : objects(vectors['samples']);
     for (final asset in objects(character['assets'])) {
       final data = await rootBundle.load(_fixture + (asset['path'] as String));
       if (data.lengthInBytes != asset['byteLength']) {
@@ -79,7 +81,9 @@ class _PreviewState extends State<Preview> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('キャラクターの動き確認')),
+      appBar: AppBar(
+        title: const Text(_staticPlacement ? 'パーツの配置確認' : 'キャラクターの動き確認'),
+      ),
       body: SafeArea(
         child: FutureBuilder(
           future: _fixtureData,
@@ -92,7 +96,9 @@ class _PreviewState extends State<Preview> {
               return const Center(child: CircularProgressIndicator());
             final input =
                 _input ??
-                SceneInput.fromJson(data.samples.first['input'] as Json);
+                (data.samples.isEmpty
+                    ? null
+                    : SceneInput.fromJson(data.samples.first['input'] as Json));
             final frame = data.scene.evaluate(input);
             final canvas = data.scene.character['canvas'] as Json;
             return ListView(
@@ -105,7 +111,7 @@ class _PreviewState extends State<Preview> {
                       aspectRatio:
                           number(canvas['width']) / number(canvas['height']),
                       child: Semantics(
-                        label: '関節と表情のプレビュー',
+                        label: input == null ? '読み込んだパーツの配置' : '関節と表情のプレビュー',
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(12),
                           child: RepaintBoundary(
@@ -126,68 +132,69 @@ class _PreviewState extends State<Preview> {
                   ),
                 ),
                 const SizedBox(height: 20),
-                Card(
-                  color: Colors.white,
-                  margin: EdgeInsets.zero,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '姿勢を選ぶ',
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 8,
-                          children: [
-                            for (final sample in data.samples)
-                              _preset(sample, input),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        Text('関節の角度 ${input.rotationDeg.round()}°'),
-                        Slider(
-                          min: 0,
-                          max: 90,
-                          divisions: 90,
-                          value: input.rotationDeg,
-                          semanticFormatterCallback: (value) =>
-                              '${value.round()}度',
-                          onChanged: (value) => setState(() {
-                            _input = SceneInput(
-                              input.boneId,
-                              value,
-                              input.expressionId,
-                              input.variantId,
-                            );
-                          }),
-                        ),
-                        SwitchListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: const Text('目を閉じる'),
-                          value: input.variantId == 'closed',
-                          onChanged: (value) => setState(() {
-                            _input = SceneInput(
-                              input.boneId,
-                              input.rotationDeg,
-                              input.expressionId,
-                              value ? 'closed' : 'open',
-                            );
-                          }),
-                        ),
-                        SwitchListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: const Text('メッシュで変形する'),
-                          value: _useMesh,
-                          onChanged: (value) =>
-                              setState(() => _useMesh = value),
-                        ),
-                      ],
+                if (input != null)
+                  Card(
+                    color: Colors.white,
+                    margin: EdgeInsets.zero,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '姿勢を選ぶ',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            children: [
+                              for (final sample in data.samples)
+                                _preset(sample, input),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          Text('関節の角度 ${input.rotationDeg.round()}°'),
+                          Slider(
+                            min: 0,
+                            max: 90,
+                            divisions: 90,
+                            value: input.rotationDeg,
+                            semanticFormatterCallback: (value) =>
+                                '${value.round()}度',
+                            onChanged: (value) => setState(() {
+                              _input = SceneInput(
+                                input.boneId,
+                                value,
+                                input.expressionId,
+                                input.variantId,
+                              );
+                            }),
+                          ),
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('目を閉じる'),
+                            value: input.variantId == 'closed',
+                            onChanged: (value) => setState(() {
+                              _input = SceneInput(
+                                input.boneId,
+                                input.rotationDeg,
+                                input.expressionId,
+                                value ? 'closed' : 'open',
+                              );
+                            }),
+                          ),
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('メッシュで変形する'),
+                            value: _useMesh,
+                            onChanged: (value) =>
+                                setState(() => _useMesh = value),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                ),
               ],
             );
           },
@@ -240,6 +247,7 @@ class RigPainter extends CustomPainter {
         canvas.save();
         canvas.translate(part.pose.x, part.pose.y);
         canvas.rotate(part.pose.angle);
+        canvas.scale(part.scaleX, part.scaleY);
         canvas.drawImage(
           image,
           Offset.zero,

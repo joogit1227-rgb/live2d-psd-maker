@@ -2,6 +2,7 @@ param(
     [string]$Device = 'emulator-5554',
     [string]$GradleZip,
     [string]$NdkPath,
+    [string]$RuntimeFile,
     [switch]$BuildOnly
 )
 
@@ -9,13 +10,23 @@ $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $app = Join-Path $root '.still2rig-psd/phase1-android'
 $fixture = Join-Path $root 'character-rig/fixtures/phase1'
+$previewName = 'phase1_rig_preview'
+$placementFlags = @()
+if ($RuntimeFile) {
+    $runtimePath = (Resolve-Path -LiteralPath $RuntimeFile).Path
+    node (Join-Path $root 'character-rig/phase2a/stage-runtime.mjs') $runtimePath
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    $app = Join-Path $root '.still2rig-psd/phase2a-android'
+    $previewName = 'phase2a_rig_preview'
+    $placementFlags = @('--dart-define=RIG_STATIC_PLACEMENT=true')
+}
 $source = Join-Path $PSScriptRoot 'flutter'
 $wrapper = Join-Path $app 'android/gradle/wrapper/gradle-wrapper.properties'
 $ndkBuild = Join-Path $app 'android/app/build.gradle.kts'
 $utf8 = [Text.UTF8Encoding]::new($false)
 
 if (!(Test-Path -LiteralPath $wrapper)) {
-    flutter create --empty --no-pub --platforms=android --org local.live2d4psd --project-name phase1_rig_preview $app
+    flutter create --empty --no-pub --platforms=android --org local.live2d4psd --project-name $previewName $app
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
@@ -56,14 +67,25 @@ Copy-Item -LiteralPath (Join-Path $fixture 'character.json'), (Join-Path $fixtur
 Get-ChildItem -LiteralPath (Join-Path $fixture 'assets') -File -Filter '*.png' |
     Copy-Item -Destination (Join-Path $destination 'assets') -Force
 
+if ($RuntimeFile) {
+    $runtimeDir = Join-Path $root '.still2rig-psd/phase2a-runtime'
+    Copy-Item -LiteralPath (Join-Path $runtimeDir 'character.json') -Destination $destination -Force
+    $manifest = Get-Content -LiteralPath (Join-Path $runtimeDir 'character.json') -Raw | ConvertFrom-Json
+    foreach ($asset in $manifest.assets) {
+        $target = Join-Path $destination $asset.path
+        New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
+        Copy-Item -LiteralPath (Join-Path $runtimeDir $asset.path) -Destination $target -Force
+    }
+}
+
 Push-Location -LiteralPath $app
 try {
     flutter pub get --offline
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     if ($BuildOnly) {
-        flutter build apk --debug --target-platform android-x64 --no-pub
+        flutter build apk --debug --target-platform android-x64 --no-pub @placementFlags
     } else {
-        flutter run --no-pub -d $Device
+        flutter run --no-pub -d $Device @placementFlags
     }
     exit $LASTEXITCODE
 } finally {
