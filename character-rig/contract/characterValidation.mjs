@@ -1,5 +1,6 @@
 import schema from './character.schema.json' with { type: 'json' };
 import { validateInstance } from '../../shared/jsonSchemaSubset.mjs';
+import { evaluateBones, mapPoint, orderBones, poseEntries } from '../phase4/rig.mjs';
 
 const FEATURES = ['parts', 'bones', 'meshes', 'expressions'];
 const supportedFeatures = new Set(schema.properties.requiredFeatures.items.enum);
@@ -79,6 +80,7 @@ export function validateCharacter(document) {
   if (errors.length) return errors;
 
   const features = new Set(document.requiredFeatures);
+  const rigid = features.has('rigidFk');
   unique(document.requiredFeatures, '$.requiredFeatures', errors);
   for (const feature of FEATURES) {
     if (features.has(feature) !== (document[feature].length > 0)) {
@@ -109,12 +111,32 @@ export function validateCharacter(document) {
     if (bone.parentId !== null) requireReference(bones, bone.parentId, '$.bones[' + index + '].parentId', errors);
   });
   checkBoneParents(bones, errors);
+  if (rigid) {
+    try {
+      if (!document.bones.length || document.meshes.length) throw new Error('rigidFk requires bones without meshes');
+      const graph = orderBones(document.bones, true);
+      const trial = poseEntries(graph, document.trialPose ?? []);
+      for (const pose of [undefined, trial]) {
+        const world = evaluateBones(graph, pose);
+        for (const part of document.parts) {
+          const bone = world.get(part.boneId);
+          if (!bone) continue;
+          const [x, y] = mapPoint(bone, part.x, part.y);
+          if (!Number.isFinite(Math.abs(x) + Math.abs(y) +
+              Math.abs(part.pivotX * (part.transform?.scaleX ?? 1)) +
+              Math.abs(part.pivotY * (part.transform?.scaleY ?? 1)))) throw new Error('rigidFk placement overflows');
+        }
+      }
+    } catch (error) { errors.push('$.rigidFk: ' + error.message); }
+  } else if (document.trialPose !== undefined || document.bones.some(bone => bone.length !== undefined)) {
+    errors.push('$.requiredFeatures: requires rigidFk');
+  }
 
   document.parts.forEach((part, index) => {
     const path = '$.parts[' + index + ']';
     requireReference(assets, part.assetId, path + '.assetId', errors);
     if (part.boneId !== null) requireReference(bones, part.boneId, path + '.boneId', errors);
-    if (part.transform && (part.boneId !== null || meshedParts.has(part.id))) {
+    if (part.transform && ((!rigid && part.boneId !== null) || meshedParts.has(part.id))) {
       errors.push(path + '.transform: requires an unbound part without a mesh');
     }
     if (part.transform && !Number.isFinite(Math.abs(part.x) + Math.abs(part.y) +

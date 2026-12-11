@@ -13,6 +13,7 @@ void requireSupportedFeatures(Json character) {
     'meshes',
     'expressions',
     'partTransforms',
+    'rigidFk',
   };
   if (character['schemaVersion'] != 1 ||
       character['requiredFeatures'] is! List ||
@@ -77,8 +78,36 @@ typedef PartDraw = ({
 class Scene {
   Scene(this.character) {
     requireSupportedFeatures(character);
+    rigidFk = (character['requiredFeatures'] as List).contains('rigidFk');
     for (final bone in objects(character['bones'])) {
-      _bones[bone['id'] as String] = bone;
+      final id = bone['id'] as String;
+      final validLength =
+          bone['length'] is num &&
+          number(bone['length']).isFinite &&
+          number(bone['length']) > 0;
+      if (_bones.containsKey(id) ||
+          (rigidFk &&
+              (!validLength ||
+                  !RegExp(
+                    r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$',
+                  ).hasMatch(id))) ||
+          [
+            'x',
+            'y',
+            'rotationDeg',
+          ].any((key) => bone[key] is! num || !number(bone[key]).isFinite)) {
+        throw const FormatException('Incorrect bone');
+      }
+      _bones[id] = bone;
+    }
+    _orderedBones = _orderBones();
+    trialPose = character['trialPose'] == null
+        ? const []
+        : objects(character['trialPose']);
+    if (!rigidFk &&
+        (character.containsKey('trialPose') ||
+            _bones.values.any((bone) => bone.containsKey('length')))) {
+      throw const FormatException('Missing rigidFk declaration');
     }
     for (final mesh in objects(character['meshes'])) {
       _meshes[mesh['partId'] as String] = mesh;
@@ -94,6 +123,27 @@ class Scene {
       return byOrder == 0 ? a.$1.compareTo(b.$1) : byOrder;
     });
     _parts = parts.map((entry) => entry.$2).toList();
+    if (rigidFk) {
+      if (_bones.isEmpty || _meshes.isNotEmpty)
+        throw const FormatException('Invalid rigid FK');
+      final posed = _bonePoses(null, trialPose);
+      for (final part in _parts) {
+        if (!posed.containsKey(part['boneId']))
+          throw const FormatException('Missing part bone');
+        final transform = part['transform'] as Json?;
+        if (transform != null &&
+            (['scaleX', 'scaleY'].any((key) {
+                  final value = number(transform[key]);
+                  return !value.isFinite || value < 0.000001 || value > 10000;
+                }) ||
+                !number(transform['rotationDeg']).isFinite ||
+                number(transform['rotationDeg']).abs() > 360 ||
+                transform['flipX'] is! bool)) {
+          throw const FormatException('Invalid part transform');
+        }
+        _imagePose(part, posed);
+      }
+    }
     _bind = _bonePoses();
     _bindImages = {
       for (final part in _parts) part['id'] as String: _imagePose(part, _bind),
@@ -101,33 +151,100 @@ class Scene {
   }
 
   final Json character;
+  late final bool rigidFk;
+  late final List<Json> trialPose;
   final _bones = <String, Json>{};
+  late final List<Json> _orderedBones;
   final _meshes = <String, Json>{};
   final _expressions = <String, Json>{};
   late final List<Json> _parts;
   late final Map<String?, Pose> _bind;
   late final Map<String, Pose> _bindImages;
 
-  Map<String?, Pose> _bonePoses([SceneInput? input]) {
+  List<Json> _orderBones() {
+    if (rigidFk && _bones.length > 512)
+      throw const FormatException('Too many bones');
+    final queue = <(Json, int)>[];
+    final children = <String, List<Json>>{};
+    for (final bone in _bones.values) {
+      final parent = bone['parentId'] as String?;
+      if (parent == null) {
+        queue.add((bone, 1));
+      } else {
+        if (!_bones.containsKey(parent))
+          throw const FormatException('Missing bone parent');
+        (children[parent] ??= []).add(bone);
+      }
+    }
+    for (var i = 0; i < queue.length; i++) {
+      final (bone, depth) = queue[i];
+      if (rigidFk && depth > 128)
+        throw const FormatException('Bone hierarchy too deep');
+      for (final child in children[bone['id']] ?? const <Json>[]) {
+        queue.add((child, depth + 1));
+      }
+    }
+    if (queue.length != _bones.length)
+      throw const FormatException('Bone hierarchy cycle');
+    return queue.map((item) => item.$1).toList();
+  }
+
+  Map<String?, Pose> _bonePoses([
+    SceneInput? input,
+    List<Json> pose = const [],
+  ]) {
     final world = <String?, Pose>{null: const Pose(0, 0, 0)};
-    Pose resolve(String? id) {
-      final cached = world[id];
-      if (cached != null) return cached;
-      final bone = _bones[id]!;
-      final parent = resolve(bone['parentId'] as String?);
-      final origin = parent.map(number(bone['x']), number(bone['y']));
-      final rotation = input != null && input.boneId == id
+    final overrides = <String, Json>{};
+    for (final change in pose) {
+      final id = change['boneId'];
+      final bone = _bones[id];
+      if (!rigidFk ||
+          id is! String ||
+          bone == null ||
+          overrides.containsKey(id) ||
+          change['rotationDeg'] is! num ||
+          !number(change['rotationDeg']).isFinite ||
+          ['dx', 'dy'].any(
+            (key) =>
+                change.containsKey(key) &&
+                (bone['parentId'] != null ||
+                    change[key] is! num ||
+                    !number(change[key]).isFinite),
+          )) {
+        throw const FormatException('Incorrect trial pose');
+      }
+      overrides[id] = change;
+    }
+    for (final bone in _orderedBones) {
+      final id = bone['id'] as String;
+      final parent = world[bone['parentId'] as String?]!;
+      final change = overrides[id];
+      final origin = parent.map(
+        number(bone['x']) + number(change?['dx'] ?? 0),
+        number(bone['y']) + number(change?['dy'] ?? 0),
+      );
+      final rotation = rigidFk
+          ? number(bone['rotationDeg']).remainder(360).toDouble() +
+                number(change?['rotationDeg'] ?? 0).remainder(360).toDouble()
+          : input != null && input.boneId == id
           ? input.rotationDeg
           : number(bone['rotationDeg']);
-      return world[id] = Pose(
+      final next = Pose(
         origin.x,
         origin.y,
-        parent.angle + rotation * math.pi / 180,
+        parent.angle + rotation * (math.pi / 180),
       );
-    }
-
-    for (final id in _bones.keys) {
-      resolve(id);
+      final end = next.map(number(bone['length'] ?? 0), 0);
+      if (![
+        next.x,
+        next.y,
+        next.angle,
+        end.x,
+        end.y,
+      ].every((value) => value.isFinite)) {
+        throw const FormatException('Bone transform overflows');
+      }
+      world[id] = next;
     }
     return world;
   }
@@ -147,6 +264,9 @@ class Scene {
       anchor.y,
       angle,
     ).map(-number(part['pivotX']) * sx, -number(part['pivotY']) * sy);
+    if (![topLeft.x, topLeft.y, angle].every((value) => value.isFinite)) {
+      throw const FormatException('Part transform overflows');
+    }
     return Pose(topLeft.x, topLeft.y, angle);
   }
 
@@ -190,8 +310,9 @@ class Scene {
 
   ({Map<String?, Pose> world, List<PartDraw> draws}) evaluate([
     SceneInput? input,
+    List<Json> pose = const [],
   ]) {
-    final world = _bonePoses(input);
+    final world = _bonePoses(input, pose);
     final draws = <PartDraw>[];
     for (final part in _parts) {
       final opacity = number(part['opacity']);

@@ -1,4 +1,5 @@
 import { requireSupportedCharacter } from '../../contract/characterValidation.mjs';
+import { evaluateBones, orderBones, poseEntries } from '../../phase4/rig.mjs';
 
 const identity = { x: 0, y: 0, angle: 0 };
 
@@ -29,25 +30,17 @@ export function imagePoint(draw, x, y) {
 
 export function createScene(character) {
   requireSupportedCharacter(character);
-  const bones = new Map(character.bones.map(bone => [bone.id, bone]));
+  const rigid = character.requiredFeatures.includes('rigidFk');
+  const graph = orderBones(character.bones, rigid);
+  if (rigid) evaluateBones(graph, poseEntries(graph, character.trialPose ?? []));
   const meshes = new Map(character.meshes.map(mesh => [mesh.partId, mesh]));
   const expressions = new Map(character.expressions.map(expression => [expression.partId, expression]));
   const parts = character.parts.toSorted((a, b) => a.drawOrder - b.drawOrder);
 
   function bonePoses(input) {
-    const world = new Map([[null, identity]]);
-    function resolve(id) {
-      if (world.has(id)) return world.get(id);
-      const bone = bones.get(id);
-      const parent = resolve(bone.parentId);
-      const [x, y] = transformPoint(parent, bone.x, bone.y);
-      const rotation = input?.boneId === id ? input.rotationDeg : bone.rotationDeg;
-      const pose = { x, y, angle: parent.angle + rotation * Math.PI / 180 };
-      world.set(id, pose);
-      return pose;
-    }
-    bones.forEach((_, id) => resolve(id));
-    return world;
+    if (rigid) return evaluateBones(graph, poseEntries(graph, input?.pose ?? []));
+    const bone = graph.byId.get(input?.boneId);
+    return evaluateBones(graph, bone ? new Map([[bone.id, { absoluteRotation: input.rotationDeg }]]) : undefined);
   }
 
   const bind = bonePoses();

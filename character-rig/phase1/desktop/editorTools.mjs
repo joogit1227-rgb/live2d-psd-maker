@@ -311,6 +311,7 @@ export function createEditorTools(api) {
     const children = (split ? [false, true] : [false]).map(outside => {
       const child = {
         id: 'part-' + crypto.randomUUID(), assetId: origin.assetId, name: name + (split ? outside ? '・外側' : '・内側' : ''),
+        ...(origin.boneId != null ? { boneId: origin.boneId } : {}),
         groupId: split ? origin.groupId : el('cut-group').value || null,
         locked: false, visible: origin.id === 'original' ? true : origin.visible,
         opacity: origin.id === 'original' ? 1 : origin.opacity, x: origin.x, y: origin.y,

@@ -18,6 +18,10 @@ h2 { font-size: 15px; margin: 0 0 8px; }
 .divider { height: 25px; border-left: 1px solid var(--border); margin: 0 4px; }
 .modes { margin-left: auto; }
 .modes [aria-pressed="true"] { background: #dceef4; border-color: #19738e; font-weight: 650; }
+#bone-tree { display: grid; gap: 3px; margin-bottom: 12px; }
+#bone-tree button { text-align: left; overflow-wrap: anywhere; }
+#bone-tree button[aria-pressed="true"] { background: #dceef4; border-color: #19738e; }
+#binding-parts { max-height: 190px; overflow: auto; }
 button, input, select { font: inherit; color: inherit; }
 button { padding: 5px 9px; border: 1px solid var(--border); border-radius: 5px; background: #fff; cursor: pointer; }
 button:hover:not(:disabled) { background: #eaf4f7; }

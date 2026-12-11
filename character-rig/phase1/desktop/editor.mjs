@@ -1,5 +1,6 @@
 import { createEditorCanvas } from './editorCanvas.mjs';
 import { createEditorTools } from './editorTools.mjs';
+import { createEditorRig } from './editorRig.mjs';
 import {
   changePivot, editProject, exportRuntime, makePart, newProject, parseProject, readImage,
   redo, serializeProject, undo, validPlacement, writeProject,
@@ -9,7 +10,7 @@ const el = id => document.getElementById(id);
 const partFields = el('part-fields');
 const groupFields = el('group-fields');
 let project = newProject(), selection = null, preview = null;
-let busy = false, fileHandle = null, canvas, tools;
+let busy = false, fileHandle = null, canvas, tools, rig;
 const versions = new WeakMap();
 let saved = version(project);
 function version(value) {
@@ -25,7 +26,8 @@ const busyButtons = ['new', 'open', 'save', 'export', 'import-original', 'import
 function draw() {
   const state = preview ? { ...project.present, parts: project.present.parts
     .map(part => part.id === preview.id ? preview : part) } : project.present;
-  canvas.render(state, project.assets, selection, tools.describe(), project);
+  const frame = rig.rigState(state);
+  canvas.render(frame.state, project.assets, selection, frame.tool ?? tools.describe(), project);
 }
 
 function layerButton(item, label, type) {
@@ -34,7 +36,7 @@ function layerButton(item, label, type) {
   button.className = type;
   button.textContent = label;
   button.setAttribute('aria-pressed', String(selection === item.id));
-  button.disabled = busy || tools.pending();
+  button.disabled = busy || tools.pending() || rig.pending();
   button.addEventListener('click', () => select(item.id));
   return button;
 }
@@ -81,23 +83,25 @@ function refresh() {
   }
   lockActions();
   tools.refresh();
+  if (rig.active()) for (const button of document.querySelectorAll('[data-mode]')) button.setAttribute('aria-pressed', 'false');
+  rig.refresh();
   el('dirty').textContent = unsaved() ? '未保存' : '';
   draw();
 }
 
 function lockActions() {
-  const editing = tools.pending();
+  const editing = tools.pending() || rig.pending();
   for (const id of busyButtons) el(id).disabled = busy || editing;
   el('undo').disabled = busy || editing || project.past.length === 0;
   el('redo').disabled = busy || editing || project.future.length === 0;
   for (const id of ['delete', 'up', 'down']) el(id).disabled = busy || editing || !selection;
   for (const row of el('layers').querySelectorAll('button')) row.disabled = busy || editing;
-  partFields.inert = editing || busy;
-  groupFields.inert = editing || busy;
+  partFields.inert = editing || busy || rig.active();
+  groupFields.inert = editing || busy || rig.active();
   if (editing || busy) el('original-fields').disabled = true;
 }
 
-function select(id) { selection = id; refresh(); }
+function select(id) { selection = id; rig.showPart(id); refresh(); }
 function adopt(next) {
   project = next;
   if (!selectedPart() && !selectedGroup()) selection = null;
@@ -107,7 +111,7 @@ function adopt(next) {
 function update(change, images) { adopt(editProject(project, change, images)); }
 
 async function operation(action) {
-  if (busy || tools.pending()) return;
+  if (busy || tools.pending() || rig.pending()) return;
   busy = true;
   refresh();
   try { await action(); }
@@ -163,6 +167,7 @@ async function open(file, handle) {
   fileHandle = handle;
   selection = null;
   tools.reset();
+  rig.reset();
   canvas.clearMasks();
   adopt(next);
   canvas.fit();
@@ -226,6 +231,21 @@ function shiftLayer(direction) {
 }
 
 async function init() {
+  rig = createEditorRig({
+    project: () => project, selectedPart, update, refresh, draw, status, busy: () => busy,
+    enter() {
+      if (tools.pending()) { status('編集中の操作を適用するか取り消してください。'); return false; }
+      tools.reset();
+      return true;
+    },
+  });
+  for (const button of document.querySelectorAll('[data-mode]')) {
+    button.addEventListener('click', event => {
+      if (!rig.active()) return;
+      if (!rig.exit()) { event.stopImmediatePropagation(); return; }
+      refresh();
+    }, true);
+  }
   tools = createEditorTools({
     project: () => project, selected: selectedPart, busy: () => busy, draw, refresh, status, lockActions,
     sourceImage: id => canvas.sourceImage(id), cancelPointer: () => canvas.cancelTool(),
@@ -250,7 +270,10 @@ async function init() {
     busy: () => busy,
     zoom: value => { el('zoom').value = Math.round(value * 100) + '％'; },
     select,
-    toolStart: tools.start, toolMove: tools.move, toolHover: tools.toolHover, toolEnd: tools.end,
+    toolStart: (...args) => rig.active() ? rig.start(...args) : tools.start(...args),
+    toolMove: (...args) => rig.active() ? rig.move(...args) : tools.move(...args),
+    toolHover: tools.toolHover,
+    toolEnd: commit => rig.active() ? rig.end(commit) : tools.end(commit),
     preview(part, diff) {
       try { preview = editPart(part, diff); draw(); }
       catch { preview = null; draw(); }
@@ -273,6 +296,7 @@ async function init() {
     fileHandle = null;
     selection = null;
     tools.reset();
+    rig.reset();
     adopt(next);
     canvas.fit();
     status('新規プロジェクトを作成しました。');
@@ -367,11 +391,18 @@ async function init() {
       visible: el('original-visible').checked, layer: el('original-layer').value }));
   };
   window.addEventListener('beforeunload', event => {
-    if (unsaved() || tools.pending()) { event.preventDefault(); event.returnValue = ''; }
+    if (unsaved() || tools.pending() || rig.pending()) { event.preventDefault(); event.returnValue = ''; }
   });
-  window.addEventListener('blur', () => { if (!busy && tools.pending()) tools.cancel(); });
+  window.addEventListener('blur', () => {
+    if (!busy && tools.pending()) tools.cancel();
+    if (!busy && rig.pending()) { canvas.cancelTool(); rig.end(false); }
+  });
   window.addEventListener('keydown', event => {
     if (busy || event.target.closest?.('dialog')) return;
+    if (event.key === 'Escape' && rig.pending()) {
+      canvas.cancelTool(); rig.end(false); event.preventDefault(); return;
+    }
+    if (rig.pending()) return;
     if (tools.key(event)) { event.preventDefault(); return; }
     if (event.target.closest?.('input,select,textarea')) return;
     if ((event.ctrlKey || event.metaKey) && ['z', 'y'].includes(event.key.toLowerCase())) {

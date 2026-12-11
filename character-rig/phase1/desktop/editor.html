@@ -19,6 +19,8 @@
       <button data-mode="polygon" aria-pressed="false">切り抜き</button>
       <button data-mode="mask" aria-pressed="false">マスク</button>
       <button data-mode="overlap" aria-pressed="false">重なり確認</button>
+      <button data-rig-mode="bones" aria-pressed="false">ボーン編集</button>
+      <button data-rig-mode="pose" aria-pressed="false">ポーズ編集</button>
     </nav>
   </header>
   <main>
@@ -28,9 +30,55 @@
       <div class="actions"><button id="group">グループを追加</button><button id="delete">削除</button></div>
       <div class="actions"><button id="up">前へ</button><button id="down">後ろへ</button></div>
       <div id="layers"></div>
+      <section id="bone-tools-left" hidden>
+        <h2>骨格</h2>
+        <div class="actions">
+          <button id="human-template">人型テンプレート</button><button id="add-bone">ボーンを追加</button>
+          <button id="remove-bone">ボーンを削除</button>
+        </div>
+        <div id="bone-tree" aria-label="ボーン階層"></div>
+      </section>
     </aside>
     <section id="viewport" aria-label="編集キャンバス"></section>
     <aside class="properties" aria-label="プロパティ">
+      <section id="rig-tools" hidden>
+        <h2 id="rig-mode-title">ボーン編集</h2>
+        <label class="toggle"><input id="show-bones" type="checkbox" checked> 骨格を表示</label>
+        <label>骨格の濃さ（％） <input id="bone-opacity" type="number" min="0" max="100" value="85"></label>
+        <form id="bone-fields" hidden>
+          <label>ボーン名 <input name="name"></label>
+          <label>役割ID（任意） <input name="roleId"></label>
+          <label>親ボーン <select name="parentId"></select></label>
+          <div class="grid">
+            <label>始点 X <input name="startX" type="number" step="any"></label>
+            <label>始点 Y <input name="startY" type="number" step="any"></label>
+            <label>終点 X <input name="endX" type="number" step="any"></label>
+            <label>終点 Y <input name="endY" type="number" step="any"></label>
+            <label>長さ <input name="length" type="number" step="any" min="0.001"></label>
+            <label>初期角度（親基準） <input name="rotationDeg" type="number" step="any"></label>
+          </div>
+          <label class="toggle"><input name="visible" type="checkbox"> このボーンを表示</label>
+          <label class="toggle"><input name="locked" type="checkbox"> このボーンをロック</label>
+          <button id="mirror-bone" type="button">左右の対になるボーンに反映</button>
+        </form>
+        <form id="pose-fields" hidden>
+          <p id="pose-bone-name"></p>
+          <label>試験角度（度） <input name="rotationDeg" type="number" step="any"></label>
+          <div id="pose-root" class="grid">
+            <label>ルート移動 X <input name="dx" type="number" step="any"></label>
+            <label>ルート移動 Y <input name="dy" type="number" step="any"></label>
+          </div>
+          <button id="reset-bone-pose" type="button">選択ボーンを戻す</button>
+        </form>
+        <div id="pose-actions" class="actions" hidden><button id="reset-pose">試験ポーズをリセット</button></div>
+        <fieldset id="binding-fields" hidden>
+          <legend>パーツの割り当て</legend>
+          <p id="binding-status"></p>
+          <label class="toggle"><input id="unbound-only" type="checkbox"> 未割り当てだけ表示</label>
+          <div id="binding-parts"></div>
+          <div class="actions"><button id="bind-parts">選択パーツを割り当て</button><button id="unbind-parts">割り当てを解除</button></div>
+        </fieldset>
+      </section>
       <section id="cut-tools" hidden>
         <h2>切り抜き</h2>
         <label>切り出し元 <select id="cut-source"><option value="original">原画</option><option value="part">選択パーツ</option></select></label>

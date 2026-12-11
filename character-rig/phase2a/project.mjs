@@ -2,6 +2,7 @@ import { validateCharacter } from '../contract/characterValidation.mjs';
 import { imagePoint, imageTransform, neutralTransform } from '../phase1/desktop/scene.mjs';
 import { croppedPlacement, decodeTile, tileSize, verifyPolygon } from '../phase3a/mask.mjs';
 import { exportMasked } from '../phase3a/bitmap.mjs';
+import { evaluateBones, identity, transformPartBetween, validateRigState } from '../phase4/rig.mjs';
 
 export const projectKind = 'character-rig-project';
 export const runtimeKind = 'character-rig-preview';
@@ -118,8 +119,8 @@ export function editProject(project, edit, additions = [], maskAdditions = {}) {
   const next = { ...project, present, past: [...project.past, project.present].slice(-historyLimit), future: [] };
   const assets = { ...project.assets, ...Object.fromEntries(additions.map(asset => [asset.id, asset])) };
   next.assets = Object.fromEntries([...usedAssets(next)].map(id => [id, assets[id]]));
-  if (project.version === 2 || maskAdditions.masks) {
-    next.version = 2;
+  if (project.version >= 2 || maskAdditions.masks || present.bones !== undefined) {
+    next.version = project.version === 3 || present.bones !== undefined ? 3 : 2;
     const masks = { ...project.masks };
     for (const [id, mask] of Object.entries(maskAdditions.masks ?? {})) {
       const { width, height } = assets[mask.assetId];
@@ -176,10 +177,16 @@ function indexIds(list) {
   return ids;
 }
 
-function verifyState(state, assets, masks, lineage) {
+function verifyState(state, assets, masks, lineage, version) {
   if (!state?.canvas || !dimensions(state.canvas)) throw new Error('キャンバスの寸法が不正です。');
   const groups = indexIds(state.groups);
   indexIds(state.parts);
+  if (state.bones !== undefined) {
+    if (version !== 3) throw new Error('骨格にはプロジェクト形式v3が必要です。');
+    validateRigState(state);
+  } else if (state.trialPose !== undefined || state.parts.some(part => part.boneId != null)) {
+    throw new Error('骨格の参照がありません。');
+  }
   if (state.groups.some(group => typeof group.name !== 'string' || !group.name.trim())) {
     throw new Error('グループ名が不正です。');
   }
@@ -243,7 +250,7 @@ function verifyMaskTables(project) {
 }
 
 export function verifyProjectStructure(project) {
-  if (project?.kind !== projectKind || ![1, 2].includes(project.version) || !validId(project.id) ||
+  if (project?.kind !== projectKind || ![1, 2, 3].includes(project.version) || !validId(project.id) ||
       !Array.isArray(project.past) || !Array.isArray(project.future) ||
       project.past.length + project.future.length > historyLimit ||
       !project.assets || typeof project.assets !== 'object' || Array.isArray(project.assets)) {
@@ -258,12 +265,12 @@ export function verifyProjectStructure(project) {
         !/^[a-f0-9]{64}$/.test(asset.sha256) || typeof asset.data !== 'string' ||
         asset.data.length !== 4 * Math.ceil(asset.byteLength / 3)) throw new Error('素材情報が不正です。');
   }
-  if (project.version === 2) verifyMaskTables(project);
+  if (project.version >= 2) verifyMaskTables(project);
   else if (project.masks || project.tiles) throw new Error('マスク付きプロジェクトにはバージョン2が必要です。');
   const refs = new Set();
   const lineage = new Map();
   for (const state of [...project.past, project.present, ...project.future]) {
-    verifyState(state, project.assets, project.masks, lineage);
+    verifyState(state, project.assets, project.masks, lineage, project.version);
     for (const part of state.parts) if (part.cutout) refs.add(part.cutout.maskId);
   }
   if (Object.keys(project.masks ?? {}).some(id => !refs.has(id))) throw new Error('未参照のマスクがあります。');
@@ -316,15 +323,20 @@ export async function writeProject(handle, file) {
 }
 
 export function runtimeCharacter(project, assets) {
-  const { canvas, parts } = project.present;
+  const { canvas, parts, bones = [], trialPose = [] } = project.present;
+  const hasBones = bones.length > 0;
+  const rest = hasBones ? evaluateBones(validateRigState(project.present)) : null;
+  const mapped = parts.map((part, drawOrder) => {
+    const { id, assetId, visible, opacity, x, y, pivotX, pivotY, transform } = part.boneId == null
+      ? part : transformPartBetween(part, rest.get(part.boneId), identity);
+    return { id, assetId, visible, opacity, x, y, pivotX, pivotY, transform, drawOrder, boneId: part.boneId ?? null };
+  });
   return {
     schemaVersion: 1, id: project.id, canvas,
-    requiredFeatures: parts.length ? ['parts', 'partTransforms'] : [],
-    assets,
-    parts: parts.map(({ id, assetId, visible, opacity, x, y, pivotX, pivotY, transform }, drawOrder) => ({
-      id, assetId, visible, opacity, x, y, pivotX, pivotY, transform, drawOrder, boneId: null,
-    })),
-    bones: [], meshes: [], expressions: [],
+    requiredFeatures: [...(parts.length ? ['parts', 'partTransforms'] : []), ...(hasBones ? ['bones', 'rigidFk'] : [])],
+    assets, parts: mapped,
+    bones: bones.map(({ name, visible, locked, ...bone }) => bone),
+    meshes: [], expressions: [], ...(hasBones ? { trialPose } : {}),
   };
 }
 

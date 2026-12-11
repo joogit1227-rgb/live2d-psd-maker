@@ -3,7 +3,8 @@ param(
     [string]$GradleZip,
     [string]$NdkPath,
     [string]$RuntimeFile,
-    [switch]$BuildOnly
+    [switch]$BuildOnly,
+    [switch]$FkBenchmark
 )
 
 $ErrorActionPreference = 'Stop'
@@ -12,6 +13,7 @@ $app = Join-Path $root '.still2rig-psd/phase1-android'
 $fixture = Join-Path $root 'character-rig/fixtures/phase1'
 $previewName = 'phase1_rig_preview'
 $placementFlags = @()
+if ($FkBenchmark -and !$RuntimeFile) { throw 'FK benchmark requires a runtime file.' }
 if ($RuntimeFile) {
     $runtimePath = (Resolve-Path -LiteralPath $RuntimeFile).Path
     node (Join-Path $root 'character-rig/phase2a/stage-runtime.mjs') $runtimePath
@@ -19,6 +21,7 @@ if ($RuntimeFile) {
     $app = Join-Path $root '.still2rig-psd/phase2a-android'
     $previewName = 'phase2a_rig_preview'
     $placementFlags = @('--dart-define=RIG_STATIC_PLACEMENT=true')
+    if ($FkBenchmark) { $placementFlags += '--dart-define=RIG_FK_BENCHMARK=true' }
 }
 $source = Join-Path $PSScriptRoot 'flutter'
 $wrapper = Join-Path $app 'android/gradle/wrapper/gradle-wrapper.properties'

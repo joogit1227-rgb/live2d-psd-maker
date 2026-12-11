@@ -1,8 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import 'scene.dart';
@@ -10,6 +13,7 @@ import 'scene.dart';
 const _canvasColor = Color(0xfff4f5f8);
 const _fixture = 'assets/fixture/';
 const _staticPlacement = bool.fromEnvironment('RIG_STATIC_PLACEMENT');
+const _fkBenchmark = bool.fromEnvironment('RIG_FK_BENCHMARK');
 
 void main() => runApp(
   MaterialApp(
@@ -33,7 +37,58 @@ class _PreviewState extends State<Preview> {
   final _images = <String, ui.Image>{};
   late final Future<({Scene scene, List<Json> samples})> _fixtureData = _load();
   SceneInput? _input;
+  String? _selectedBone;
+  List<Json> _fkPose = [];
   bool _useMesh = true;
+  Ticker? _benchmarkTicker;
+  Timer? _benchmarkReport;
+  TimingsCallback? _recordTimings;
+
+  void _startBenchmark(Scene scene) {
+    final bones = objects(scene.character['bones']);
+    final timestamps = <int>[];
+    final record = (List<ui.FrameTiming> timings) {
+      timestamps.addAll(
+        timings.map(
+          (frame) => frame.timestampInMicroseconds(ui.FramePhase.vsyncStart),
+        ),
+      );
+    };
+    _recordTimings = record;
+    WidgetsBinding.instance.addTimingsCallback(record);
+    _benchmarkTicker = Ticker((elapsed) {
+      final seconds = elapsed.inMicroseconds / Duration.microsecondsPerSecond;
+      if (seconds >= 8) {
+        _benchmarkTicker?.stop();
+        _benchmarkReport = Timer(const Duration(seconds: 1), () {
+          timestamps.sort();
+          final intervals = [
+            for (var i = 6; i < timestamps.length; i++)
+              if (timestamps[i] > timestamps[i - 1])
+                (timestamps[i] - timestamps[i - 1]) / 1000,
+          ];
+          if (intervals.isEmpty) return;
+          final total = intervals.reduce((a, b) => a + b);
+          intervals.sort();
+          double percentile(double fraction) =>
+              intervals[(fraction * intervals.length).ceil() - 1];
+          debugPrint(
+            'RIG_FK_BENCH ${jsonEncode({'bones': bones.length, 'parts': objects(scene.character['parts']).length, 'frames': intervals.length, 'fps': 1000 * intervals.length / total, 'p50Ms': percentile(.50), 'p95Ms': percentile(.95), 'p99Ms': percentile(.99)})}',
+          );
+        });
+        return;
+      }
+      setState(
+        () => _fkPose = [
+          for (final (index, bone) in bones.indexed)
+            {
+              'boneId': bone['id'],
+              'rotationDeg': 15 * math.sin(seconds * 4 + index),
+            },
+        ],
+      );
+    })..start();
+  }
 
   Future<({Scene scene, List<Json> samples})> _load() async {
     final character =
@@ -67,11 +122,21 @@ class _PreviewState extends State<Preview> {
         codec.dispose();
       }
     }
-    return (scene: Scene(character), samples: samples);
+    final scene = Scene(character);
+    if (_fkBenchmark && scene.rigidFk) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _startBenchmark(scene);
+      });
+    }
+    return (scene: scene, samples: samples);
   }
 
   @override
   void dispose() {
+    _benchmarkTicker?.dispose();
+    _benchmarkReport?.cancel();
+    final record = _recordTimings;
+    if (record != null) WidgetsBinding.instance.removeTimingsCallback(record);
     for (final image in _images.values) {
       image.dispose();
     }
@@ -99,7 +164,7 @@ class _PreviewState extends State<Preview> {
                 (data.samples.isEmpty
                     ? null
                     : SceneInput.fromJson(data.samples.first['input'] as Json));
-            final frame = data.scene.evaluate(input);
+            final frame = data.scene.evaluate(input, _fkPose);
             final canvas = data.scene.character['canvas'] as Json;
             return ListView(
               padding: const EdgeInsets.all(20),
@@ -132,6 +197,7 @@ class _PreviewState extends State<Preview> {
                   ),
                 ),
                 const SizedBox(height: 20),
+                if (data.scene.rigidFk) _rigControls(data.scene),
                 if (input != null)
                   Card(
                     color: Colors.white,
@@ -200,6 +266,77 @@ class _PreviewState extends State<Preview> {
           },
         ),
       ),
+    );
+  }
+
+  Widget _rigControls(Scene scene) {
+    final bones = objects(scene.character['bones']);
+    final id = _selectedBone ?? bones.first['id'] as String;
+    final angle =
+        _fkPose
+            .where((item) => item['boneId'] == id)
+            .map((item) => number(item['rotationDeg']))
+            .firstOrNull ??
+        0;
+    final shown = (angle + 180) % 360 - 180;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('ボーンの動き確認'),
+        Wrap(
+          spacing: 8,
+          children: [
+            OutlinedButton(
+              onPressed: () => setState(() => _fkPose = []),
+              child: const Text('初期姿勢'),
+            ),
+            OutlinedButton(
+              onPressed: () => setState(
+                () =>
+                    _fkPose = scene.trialPose.map((item) => {...item}).toList(),
+              ),
+              child: const Text('試験ポーズ'),
+            ),
+          ],
+        ),
+        DropdownButton<String>(
+          value: id,
+          items: [
+            for (final (index, bone) in bones.indexed)
+              DropdownMenuItem(
+                value: bone['id'] as String,
+                child: Text(
+                  bone['roleId'] as String? ?? 'ボーン ' + (index + 1).toString(),
+                ),
+              ),
+          ],
+          onChanged: (value) => setState(() => _selectedBone = value),
+        ),
+        Text('試験角度 ' + shown.round().toString() + '°'),
+        Slider(
+          min: -180,
+          max: 180,
+          divisions: 360,
+          value: shown.toDouble(),
+          onChanged: (value) => setState(() {
+            final previous = _fkPose
+                .where((item) => item['boneId'] == id)
+                .firstOrNull;
+            _fkPose = [
+              ..._fkPose.where((item) => item['boneId'] != id),
+              {...?previous, 'boneId': id, 'rotationDeg': value},
+            ];
+          }),
+        ),
+        OutlinedButton(
+          onPressed: () => setState(
+            () => _fkPose = _fkPose
+                .where((item) => item['boneId'] != id)
+                .toList(),
+          ),
+          child: const Text('選択ボーンを戻す'),
+        ),
+      ],
     );
   }
 

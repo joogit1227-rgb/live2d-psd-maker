@@ -76,6 +76,25 @@ export async function createEditorCanvas(viewport, callbacks) {
     if (tool?.brush?.length) {
       outline.poly(tool.brush.flat(), true).stroke({ color: 0x007fa8, width: 2 / zoom });
     }
+    if (tool?.mode === 'rig') {
+      for (const part of state.parts) {
+        if (!tool.highlighted.has(part.id) || !part.visible) continue;
+        const size = assets[part.assetId], rect = drawnRects.get(part.id) ?? { x: 0, y: 0, width: size.width, height: size.height };
+        const matrix = imageTransform(part), { x, y, width, height } = rect;
+        outline.poly([[x, y], [x + width, y], [x + width, y + height], [x, y + height]]
+          .flatMap(point => imagePoint(matrix, ...point))).stroke({ color: 0x62ccd7, width: 1 / zoom, alpha: 0.65 });
+      }
+      for (const line of tool.lines) {
+        const selectedLine = line.bone.id === tool.selected;
+        const color = line.bone.locked ? 0xb1afb6 : selectedLine ? 0xffca71 : 0x50c2e4;
+        if (selectedLine && line.parent) {
+          outline.moveTo(...line.parent).lineTo(...line.start).stroke({ color, alpha: tool.alpha * 0.45, width: 1 / zoom });
+        }
+        outline.moveTo(...line.start).lineTo(...line.end).stroke({ color, alpha: tool.alpha, width: (selectedLine ? 3 : 2) / zoom });
+        outline.circle(...line.start, (selectedLine ? 5 : 3) / zoom).fill({ color, alpha: tool.alpha });
+        if (selectedLine) outline.circle(...line.end, 5 / zoom).stroke({ color, alpha: tool.alpha, width: 2 / zoom });
+      }
+    }
     app.render();
     callbacks.zoom(zoom);
   }
