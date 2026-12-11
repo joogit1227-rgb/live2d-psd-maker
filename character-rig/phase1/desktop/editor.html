@@ -126,6 +126,30 @@
           <label class="toggle"><input name="locked" type="checkbox"> このボーンをロック</label>
           <button id="mirror-bone" type="button">左右の対になるボーンに反映</button>
         </form>
+        <label id="pose-method-field" hidden>ポーズの動かし方
+          <select id="pose-method">
+            <option value="fk">ボーンを回す（FK）</option>
+            <option value="ik">手足を動かす（IK）</option>
+          </select>
+        </label>
+        <fieldset id="ik-fields" hidden>
+          <legend>手足を動かす</legend>
+          <label>動かす場所 <select id="ik-chain"></select></label>
+          <p id="ik-status" aria-live="polite"></p>
+          <div class="actions">
+            <button id="ik-flip" type="button">曲がる向きを反転</button>
+            <button id="ik-reset" type="button">この腕を初期姿勢に戻す</button>
+          </div>
+          <label class="toggle"><input id="ik-guides" type="checkbox"> 届く範囲と曲がる向きを表示</label>
+          <details id="ik-precision">
+            <summary>位置を細かく調整</summary>
+            <div class="grid">
+              <label>横の位置（px） <input id="ik-x" type="number" step="any"></label>
+              <label>縦の位置（px） <input id="ik-y" type="number" step="any"></label>
+            </div>
+            <p>矢印キーで1px、Shiftを押しながらで10px動かせます。</p>
+          </details>
+        </fieldset>
         <form id="pose-fields" hidden>
           <p id="pose-bone-name"></p>
           <label>試験角度（度） <input name="rotationDeg" type="number" step="any"></label>

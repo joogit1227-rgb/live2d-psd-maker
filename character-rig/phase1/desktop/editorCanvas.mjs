@@ -86,6 +86,28 @@ export async function createEditorCanvas(viewport, callbacks) {
       if (tool.axis != null) {
         guide([tool.axis, 0], [tool.axis, height], 0xdd91f4);
       }
+      if (tool.ikGuide) {
+        const { base, joint, end, inner, outer, direction } = tool.ikGuide;
+        for (const radius of [inner, outer]) {
+          if (radius > 0) outline.circle(...base, radius).stroke({ color: 0xf8cf89, width: 1.5 / zoom, alpha: 0.65 });
+        }
+        outline.moveTo(...base).lineTo(...joint).lineTo(...end)
+          .stroke({ color: 0x81efd8, width: 6 / zoom, alpha: 0.7 });
+        let dx = end[0] - base[0], dy = end[1] - base[1];
+        if (Math.hypot(dx, dy) < 1e-6) {
+          dx = joint[0] - base[0];
+          dy = joint[1] - base[1];
+        }
+        const angle = Math.atan2(dy, dx);
+        const along = [Math.cos(angle) / zoom, Math.sin(angle) / zoom];
+        const normal = [along[1] * direction, -along[0] * direction];
+        const tip = joint.map((value, index) => value + normal[index] * 20);
+        const wing = sign => tip.map((value, index) => value - normal[index] * 6 + along[index] * sign * 4);
+        outline.moveTo(...joint).lineTo(...tip).moveTo(...wing(-1)).lineTo(...tip).lineTo(...wing(1))
+          .stroke({ color: 0x302938, width: 4 / zoom });
+        outline.moveTo(...joint).lineTo(...tip).moveTo(...wing(-1)).lineTo(...tip).lineTo(...wing(1))
+          .stroke({ color: 0x81efd8, width: 2 / zoom });
+      }
       if (tool.guideY != null) {
         guide([0, tool.guideY], [width, tool.guideY], 0xf3baff, tool.snapped.y === 'opposite');
       }
@@ -135,8 +157,40 @@ export async function createEditorCanvas(viewport, callbacks) {
         outline.circle(...joint.point, (active ? 7 : hover ? 7.5 : 5.5) / zoom).fill({ color, alpha: tool.alpha })
           .stroke({ color: 0x12617b, alpha: tool.alpha, width: (hover ? 2.5 : 1.5) / zoom });
       }
+      function diamond([x, y], radius, fill, stroke, width = 2) {
+        const r = radius / zoom;
+        outline.poly([x, y - r, x + r, y, x, y + r, x - r, y]);
+        if (fill !== null) outline.fill(fill);
+        outline.stroke({ color: stroke, width: width / zoom });
+      }
+      const solution = tool.ikDrag;
+      if (solution && !solution.reachable) {
+        guide(solution.reached, solution.target, 0xff9683);
+        diamond(solution.target, 9, null, 0xff9683);
+      }
+      const handles = tool.ikHandles ?? [];
+      for (const handle of [...handles].sort((a, b) =>
+        Number(a.key === tool.ikSelection) - Number(b.key === tool.ikSelection))) {
+        const active = handle.key === tool.ikSelection;
+        const hovered = handle.key === tool.ikHover;
+        const color = handle.reason ? 0xa7a1af : active && tool.ikDragging ? 0x81efd8 :
+          active ? 0xffca71 : hovered ? 0x81efd8 : 0x50c2e4;
+        diamond(handle.point, active || hovered ? 9 : 7, color, 0x302938, active ? 3 : 2);
+        if (handle.reason) {
+          const [x, y] = handle.point;
+          outline.moveTo(x - 3 / zoom, y - 3 / zoom).lineTo(x + 3 / zoom, y + 3 / zoom)
+            .stroke({ color: 0x302938, width: 1.5 / zoom });
+        }
+      }
     }
-    if (measure) app.canvas.dataset.midpointMarkers = (tool?.otherMidpoints?.length ?? 0) + Number(Boolean(tool?.midpoint));
+    if (measure) {
+      app.canvas.dataset.midpointMarkers = (tool?.otherMidpoints?.length ?? 0) + Number(Boolean(tool?.midpoint));
+      app.canvas.dataset.ikHandles = JSON.stringify((tool?.ikHandles ?? []).map(({ key, point, reason }) =>
+        ({ key, point, reason, screen: [point[0] * zoom + panX, point[1] * zoom + panY] })));
+      app.canvas.dataset.ikReachable = tool?.ikDrag ? String(tool.ikDrag.reachable) : '';
+      app.canvas.dataset.ikGuide = String(Boolean(tool?.ikGuide));
+      app.canvas.dataset.ikSolveMs = tool?.ikSolveMs ?? '';
+    }
     app.render();
     callbacks.zoom(zoom);
   }
@@ -287,6 +341,10 @@ export async function createEditorCanvas(viewport, callbacks) {
       (event.clientY - box.top) * app.screen.height / box.height];
   }
   const toArt = ([x, y]) => [(x - panX) / zoom, (y - panY) / zoom];
+  function artScreenScale() {
+    const box = app.canvas.getBoundingClientRect();
+    return [box.width / app.screen.width * zoom, box.height / app.screen.height * zoom];
+  }
 
   app.canvas.addEventListener('wheel', event => {
     event.preventDefault();
@@ -326,9 +384,7 @@ export async function createEditorCanvas(viewport, callbacks) {
     if (space) {
       gesture = { kind: 'pan', id: event.pointerId, screen, panX, panY };
     } else if (tool && tool.mode !== 'place') {
-      const box = app.canvas.getBoundingClientRect();
-      const screenScale = [box.width / app.screen.width * zoom, box.height / app.screen.height * zoom];
-      if (!callbacks.toolStart(point, zoom, event.timeStamp, screenScale)) return;
+      if (!callbacks.toolStart(point, zoom, event.timeStamp, artScreenScale())) return;
       gesture = { kind: 'tool', id: event.pointerId };
     } else {
       const handle = handles.find(item => Math.hypot(item.point[0] - point[0], item.point[1] - point[1]) <= 8 / zoom);
@@ -349,7 +405,7 @@ export async function createEditorCanvas(viewport, callbacks) {
   app.canvas.addEventListener('pointermove', event => {
     if (tool?.mode === 'mask' && !gesture) callbacks.toolHover(toArt(position(event)));
     if (tool?.mode === 'rig' && !gesture && !space) {
-      app.canvas.style.cursor = callbacks.rigHover?.(toArt(position(event)), zoom) ?? '';
+      app.canvas.style.cursor = callbacks.rigHover?.(toArt(position(event)), zoom, artScreenScale()) ?? '';
     }
     if (gesture?.id !== event.pointerId) return;
     const screen = position(event);

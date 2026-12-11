@@ -176,6 +176,306 @@ async function functional(page) {
   return { templateBones: 20, customRoots: 2, splitParts: 2, poseEntries: written.character.trialPose.length };
 }
 
+async function seedIkProject(page, size, count, boneCount, height = size) {
+  return page.evaluate(async ({ paths, pixels, size, count, boneCount, height }) => {
+    const [project, rig, ik, fit] = await Promise.all(paths.map(path => import(path)));
+    const canvas = { width: size, height };
+    const bones = rig.humanTemplate(canvas);
+    while (bones.length < boneCount) {
+      const position = [8 + bones.length, 8];
+      bones.push(rig.makeBone(canvas, { start: position, end: [position[0] + 8, position[1]] }));
+    }
+    const asset = await project.readImage(new File([project.base64ToBytes(pixels)], '試験パーツ.png'));
+    const joints = rig.restGeometry({ bones });
+    const distal = bones.filter(bone => /^(hand|toe)\./.test(bone.roleId ?? ''));
+    const parts = Array.from({ length: count }, (_, i) => {
+      const bone = count === 4 ? distal[i] : bones[i % boneCount];
+      const world = joints.world.get(bone.id);
+      return { ...project.makePart(asset, canvas), boneId: bone.id,
+        x: count === 4 ? world.x : size * (0.12 + (i % 8) / 10),
+        y: count === 4 ? world.y : height * (0.16 + Math.floor(i / 8) / 9),
+        transform: { rotationDeg: 0, scaleX: 1, scaleY: 1, flipX: false } };
+    });
+    const value = project.editProject(project.newProject(), next => Object.assign(next, {
+      canvas, bones, trialPose: [], parts, jointLinks: fit.humanTemplateLinks(bones),
+    }), [asset]);
+    const directory = await navigator.storage.getDirectory();
+    const file = await directory.getFileHandle('fk.rigproject', { create: true });
+    await project.writeProject(file, project.serializeProject(value));
+    return Object.fromEntries(ik.ikChains(joints).map(chain => [chain.key,
+      { ...ik.chainPoints(chain, joints.world), reach: chain.a.length + chain.b.length }]));
+  }, { paths: ['../../phase2a/project.mjs', '../../phase4/rig.mjs', '../../phase5/ik.mjs', '../../phase4/fitHumanTemplate.mjs'].map(source),
+    pixels: image(count === 4 ? 32 : 192).toString('base64'), size, height, count, boneCount });
+}
+
+async function verifyIk(page) {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const canvas = page.locator('canvas');
+  const click = id => page.locator('#' + id).click();
+  const changeMode = value => page.locator('[data-rig-mode="' + value + '"]').click();
+  const status = value => page.waitForFunction(text => document.querySelector('#status').textContent.includes(text), value);
+  const handles = async () => JSON.parse(await canvas.getAttribute('data-ik-handles'));
+  const handle = async key => (await handles()).find(item => item.key === key);
+  const client = async ({ screen }) => {
+    const box = await canvas.boundingBox();
+    return [box.x + screen[0], box.y + screen[1]];
+  };
+  const stableHandle = async (key, point, tolerance = 0.01) => {
+    await page.waitForFunction(({ key, point, tolerance }) => {
+      const item = JSON.parse(document.querySelector('canvas').dataset.ikHandles).find(row => row.key === key);
+      return item && Math.hypot(item.point[0] - point[0], item.point[1] - point[1]) <= tolerance;
+    }, { key, point, tolerance });
+  };
+  const reached = value => page.waitForFunction(expected => document.querySelector('canvas').dataset.ikReachable === expected, value);
+  const readSaved = async () => {
+    await click('save');
+    await page.waitForFunction(() => !document.querySelector('#save').disabled &&
+      document.querySelector('#status').textContent.includes('保存しました'));
+    return page.evaluate(async () => {
+      const directory = await navigator.storage.getDirectory();
+      return JSON.parse(await (await (await directory.getFileHandle('fk.rigproject')).getFile()).text());
+    });
+  };
+  const fixture = await seedIkProject(page, 480, 4, 20, 600);
+  await click('open');
+  await status('プロジェクトを開きました');
+  await click('actual');
+  await changeMode('pose');
+  await page.locator('#bone-tree').getByRole('button', { name: '左前腕', exact: true }).click();
+  const fkAngle = page.locator('#pose-fields input[name="rotationDeg"]');
+  await fkAngle.fill('-17');
+  await fkAngle.blur();
+  const fkSaved = await readSaved();
+  await page.locator('#pose-method').selectOption('ik');
+  assert.equal((await handles()).length, 4);
+  assert.deepEqual((await readSaved()).present.trialPose, fkSaved.present.trialPose);
+  const offsetHandle = await handle('leftArm');
+  const [x, y] = await client(offsetHandle);
+  await page.mouse.move(x + 6, y - 4);
+  await page.mouse.down();
+  await stableHandle('leftArm', offsetHandle.point);
+  await page.mouse.up();
+
+  for (const [key, points] of Object.entries(fixture)) {
+    const item = await handle(key);
+    const [sx, sy] = await client(item);
+    const target = item.point.map((value, index) => points.base[index] + (value - points.base[index]) * 0.72);
+    await page.mouse.move(sx + 5, sy);
+    await page.mouse.down();
+    await page.mouse.move(sx + 5 + target[0] - item.point[0], sy + target[1] - item.point[1], { steps: 8 });
+    await stableHandle(key, target, 1);
+    await page.mouse.up();
+  }
+  const bent = await readSaved();
+  assert.equal(bent.past.length, fkSaved.past.length + 4);
+  assert.equal(Object.keys(bent.present.ikBends).length, 4);
+  await page.locator('#ik-chain').selectOption('leftArm');
+  const flipPoint = (await handle('leftArm')).point;
+  await click('ik-flip');
+  await stableHandle('leftArm', flipPoint);
+  assert.equal((await readSaved()).present.ikBends.leftArm.direction, -bent.present.ikBends.leftArm.direction);
+  await click('undo');
+  assert.deepEqual((await readSaved()).present, bent.present);
+  await click('redo');
+  const flipped = await readSaved();
+  assert.equal(flipped.past.length, bent.past.length + 1);
+
+  const ankle = await handle('rightLeg');
+  const [ax, ay] = await client(ankle);
+  await page.mouse.move(ax, ay);
+  await page.mouse.down();
+  await page.mouse.move(ax - 180, ay + 50, { steps: 6 });
+  await reached('false');
+  await canvas.screenshot({ path: out('ik-out-of-reach.png') });
+  await page.mouse.move(ax, ay, { steps: 8 });
+  await reached('true');
+  await stableHandle('rightLeg', ankle.point, 1);
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  assert.deepEqual((await readSaved()).present, flipped.present);
+
+  for (const event of ['pointercancel', 'lostpointercapture', 'blur']) {
+    const item = await handle('rightLeg');
+    const [sx, sy] = await client(item);
+    await page.evaluate(() => {
+      const canvas = document.querySelector('canvas');
+      canvas.addEventListener('pointerdown', event => { canvas.dataset.testPointer = event.pointerId; }, { once: true });
+    });
+    await page.mouse.move(sx, sy);
+    await page.mouse.down();
+    await page.mouse.move(sx + 10, sy - 15, { steps: 4 });
+    await reached('true');
+    await page.evaluate(type => {
+      const canvas = document.querySelector('canvas');
+      const pointerId = Number(canvas.dataset.testPointer);
+      if (type === 'blur') window.dispatchEvent(new Event('blur'));
+      else if (type === 'lostpointercapture') canvas.releasePointerCapture(pointerId);
+      else canvas.dispatchEvent(new PointerEvent(type, { pointerId }));
+    }, event);
+    await page.mouse.up();
+    await stableHandle('rightLeg', item.point);
+    assert.deepEqual((await readSaved()).present, flipped.present);
+  }
+
+  await changeMode('bones');
+  await page.locator('#bone-tree').getByRole('button', { name: '右足先', exact: true }).click();
+  await page.locator('#bone-fields input[name="locked"]').check();
+  await changeMode('pose');
+  await page.locator('#ik-chain').selectOption('rightLeg');
+  assert.match(await page.locator('#ik-status').textContent(), /ロック/);
+  assert.equal(await page.locator('#ik-flip').isDisabled(), true);
+  await click('undo');
+  assert.equal((await handle('rightLeg')).reason, '');
+
+  const item = await handle('leftArm');
+  await page.mouse.move(...await client(item));
+  await page.mouse.wheel(0, -320);
+  await page.waitForFunction(() => document.querySelector('#zoom').textContent.includes('162'));
+  await page.keyboard.down('Space');
+  await page.mouse.down();
+  const [px, py] = await client(item);
+  await page.mouse.move(px + 32, py - 24, { steps: 4 });
+  await page.mouse.up();
+  await page.keyboard.up('Space');
+  const zoomed = await handle('leftArm');
+  const [zx, zy] = await client(zoomed);
+  await page.mouse.move(zx + 8, zy - 3);
+  await page.mouse.down();
+  await stableHandle('leftArm', zoomed.point);
+  await page.mouse.move(zx + 14, zy - 23, { steps: 7 });
+  await stableHandle('leftArm', [zoomed.point[0] + 6 / Math.exp(0.48), zoomed.point[1] - 20 / Math.exp(0.48)], 1);
+  await page.mouse.up();
+  const final = await readSaved();
+  await canvas.screenshot({ path: out('ik-chrome.png') });
+  if (process.argv.includes('--ik-p1')) {
+    await page.locator('#ik-chain').selectOption('leftArm');
+    await page.locator('#ik-precision summary').click();
+    const xField = page.locator('#ik-x');
+    const yField = page.locator('#ik-y');
+    const before = (await handle('leftArm')).point;
+    const xTarget = before[0] - 3.125;
+    await xField.fill(String(xTarget));
+    await xField.press('Enter');
+    await stableHandle('leftArm', [xTarget, before[1]]);
+    assert.equal(await xField.inputValue(), xTarget.toFixed(2));
+    assert.equal(await yField.inputValue(), before[1].toFixed(2));
+    await yField.focus();
+    await page.keyboard.press('ArrowRight');
+    await stableHandle('leftArm', [xTarget, before[1]]);
+    await yField.blur();
+    await page.evaluate(() => document.activeElement.blur());
+    await page.keyboard.press('ArrowLeft');
+    await stableHandle('leftArm', [xTarget - 1, before[1]]);
+    await page.keyboard.press('Shift+ArrowUp');
+    await stableHandle('leftArm', [xTarget - 1, before[1] - 10]);
+    await page.locator('#ik-guides').check();
+    assert.equal(await canvas.getAttribute('data-ik-guide'), 'true');
+    await canvas.screenshot({ path: out('ik-guides.png') });
+    await page.locator('#ik-guides').uncheck();
+    const adjusted = await readSaved();
+    assert.equal(adjusted.past.length, final.past.length + 3);
+    await click('ik-reset');
+    await stableHandle('leftArm', fixture.leftArm.end);
+    const reset = await readSaved();
+    assert.equal(reset.past.length, adjusted.past.length + 1);
+    assert.equal(reset.present.ikBends.leftArm, undefined);
+    await click('undo');
+    assert.deepEqual((await readSaved()).present, adjusted.present);
+    for (let i = 0; i < 3; i++) await click('undo');
+    assert.deepEqual((await readSaved()).present, final.present);
+  }
+  await page.locator('#pose-method').selectOption('fk');
+  assert.deepEqual((await readSaved()).present, final.present);
+  await click('open');
+  await status('プロジェクトを開きました');
+  await changeMode('pose');
+  await page.locator('#pose-method').selectOption('ik');
+  assert.deepEqual((await readSaved()).present, final.present);
+  assert.deepEqual(final.present.bones, bent.present.bones);
+  assert.deepEqual(final.present.parts, bent.present.parts);
+  const download = page.waitForEvent('download');
+  await click('export');
+  await (await download).saveAs(out('ik-character.rigpreview'));
+  const runtime = await readRuntime(out('ik-character.rigpreview'));
+  assert.deepEqual(runtime.character.trialPose, final.present.trialPose);
+  assert.equal(Object.hasOwn(runtime.character, 'ikBends'), false);
+  assert.equal(runtime.character.parts.length, 4);
+  assert.deepEqual(errors, []);
+  return { fourLimbs: true, switchKeepsPose: true, noStartJump: true, outAndBack: true, cancelled: 4,
+    zoomAndPan: true, lockedDistal: true, undoRedo: true, savedAndExported: true, history: final.past.length,
+    precision: process.argv.includes('--ik-p1') };
+}
+
+async function measureIk(page) {
+  const results = [];
+  const canvas = page.locator('canvas');
+  const status = text => page.waitForFunction(value => document.querySelector('#status').textContent.includes(value), text);
+  for (const [size, count, boneCount] of [[1024, 30, 20], [2048, 50, 40]]) {
+    const fixture = await seedIkProject(page, size, count, boneCount);
+    await page.locator('#open').click();
+    await status('プロジェクトを開きました');
+    await page.locator('#fit').click();
+    await page.locator('[data-rig-mode="pose"]').click();
+    await page.locator('#pose-method').selectOption('ik');
+    const box = await canvas.boundingBox();
+    const wrist = JSON.parse(await canvas.getAttribute('data-ik-handles')).find(item => item.key === 'leftArm');
+    const [clientX, clientY] = [box.x + wrist.screen[0], box.y + wrist.screen[1]];
+    const scale = Number.parseInt(await page.locator('#zoom').textContent(), 10) / 100;
+    const { base, end, reach } = fixture.leftArm;
+    await page.evaluate(() => {
+      const canvas = document.querySelector('canvas');
+      canvas.addEventListener('pointerdown', event => { canvas.dataset.testPointer = event.pointerId; }, { once: true });
+    });
+    await page.mouse.move(clientX, clientY);
+    await page.mouse.down();
+    const measurements = await page.evaluate(async ({ clientX, clientY, base, end, reach, scale }) => {
+      const canvas = document.querySelector('canvas');
+      const pointerId = Number(canvas.dataset.testPointer);
+      const intervals = [], solve = [];
+      const distance = Math.hypot(end[0] - base[0], end[1] - base[1]);
+      let previous, reachableFrames = 0, clampedFrames = 0;
+      await new Promise(resolve => {
+        function frame(time) {
+          if (previous !== undefined) {
+            intervals.push(time - previous);
+            if (canvas.dataset.ikSolveMs !== '') solve.push(Number(canvas.dataset.ikSolveMs));
+            if (canvas.dataset.ikReachable === 'true') reachableFrames++;
+            if (canvas.dataset.ikReachable === 'false') clampedFrames++;
+          }
+          if (intervals.length === 240) { resolve(); return; }
+          previous = time;
+          const factor = ((0.9 + Math.sin(intervals.length / 10) * 0.27) * reach / distance - 1) * scale;
+          canvas.dispatchEvent(new PointerEvent('pointermove', { pointerId, buttons: 1,
+            clientX: clientX + (end[0] - base[0]) * factor, clientY: clientY + (end[1] - base[1]) * factor }));
+          requestAnimationFrame(frame);
+        }
+        requestAnimationFrame(frame);
+      });
+      const p95 = values => values.toSorted((a, b) => a - b)[Math.ceil(values.length * 0.95) - 1];
+      return { fps: 1000 * intervals.length / intervals.reduce((sum, value) => sum + value, 0),
+        frameP95Ms: p95(intervals), solveAndFkP95Ms: p95(solve), frames: intervals.length, reachableFrames, clampedFrames,
+        sourceTextures: Number(canvas.dataset.sourceTextures), maskedTextures: Number(canvas.dataset.maskedTextures) };
+    }, { clientX, clientY, base, end, reach, scale });
+    await page.mouse.up();
+    assert.equal(measurements.frames, 240);
+    assert.ok(measurements.reachableFrames > 0 && measurements.clampedFrames > 0);
+    assert.equal(measurements.sourceTextures, 1);
+    assert.equal(measurements.maskedTextures, 0);
+    await page.locator('#save').click();
+    await page.waitForFunction(() => !document.querySelector('#save').disabled &&
+      document.querySelector('#status').textContent.includes('保存しました'));
+    const history = await page.evaluate(async () => {
+      const directory = await navigator.storage.getDirectory();
+      const project = JSON.parse(await (await (await directory.getFileHandle('fk.rigproject')).getFile()).text());
+      return project.past.length;
+    });
+    assert.equal(history, 2);
+    results.push({ size, count, boneCount, ...measurements, dragHistoryEntries: history - 1 });
+  }
+  return results;
+}
+
 async function performance(page) {
   const session = await browser.newBrowserCDPSession();
   const metrics = [];
@@ -958,7 +1258,13 @@ try {
     const page = await setup();
     const joints = process.argv.includes('--joints');
     const reference = process.argv.includes('--reference');
-    if (process.argv.includes('--fit-human')) {
+    if (process.argv.includes('--ik-performance')) {
+      result = await measureIk(page);
+      report = 'ik-performance.json';
+    } else if (process.argv.includes('--ik') || process.argv.includes('--ik-p1')) {
+      result = await verifyIk(page);
+      report = 'ik-chrome.json';
+    } else if (process.argv.includes('--fit-human')) {
       result = await verifyHumanFitting(page);
       report = 'human-fitting.json';
     } else if (process.argv.includes('--snap')) {

@@ -4,6 +4,7 @@ import { alignRestJointHeights, degrees, evaluateBones, humanTemplate, identity,
 import { validateRigReference } from '../../phase2a/project.mjs';
 import { automaticMidpointSource, automaticMidpointSources, jointMidpoint, snapJointPoint } from '../../phase4/jointGuides.mjs';
 import { fitHumanTemplate, fitLandmarks, humanTemplateLinks } from '../../phase4/fitHumanTemplate.mjs';
+import { bendDirection, chainPoints, ikChains, poseWithIk } from '../../phase5/ik.mjs';
 
 export function createEditorRig(api) {
   const el = id => document.getElementById(id);
@@ -28,11 +29,14 @@ export function createEditorRig(api) {
   };
   const formatted = value => Number.isFinite(value) ? value.toFixed(2) : value;
   let cachedBones, cachedGraph, cachedRest;
+  let ikGeometry, ikLinks, chains, ikSelection = 'leftArm', ikHover = null, drawnIk = [];
+  const measure = new URLSearchParams(location.search).has('measure');
   const empty = [];
   const present = () => api.project().present;
   const selectedBone = () => present().bones?.find(bone => bone.id === selected);
   const pending = () => draft !== null;
   const active = () => mode !== null;
+  const usingIk = () => mode === 'pose' && el('pose-method').value === 'ik';
 
   function graphFor(bones) {
     if (bones !== cachedBones) {
@@ -42,6 +46,59 @@ export function createEditorRig(api) {
     }
     return cachedGraph;
   }
+
+  function ikFor(state) {
+    const graph = graphFor(state.bones ?? empty);
+    if (ikGeometry?.graph !== graph || ikLinks !== state.jointLinks) {
+      ikGeometry = restGeometry(state, graph, cachedRest);
+      ikLinks = state.jointLinks;
+      chains = ikChains(ikGeometry);
+    }
+    return chains;
+  }
+
+  function ikHandle(chain, world) {
+    if (!chain.a || !chain.b.visible) return null;
+    const { end } = chainPoints(chain, world);
+    return { ...chain, point: end };
+  }
+
+  const posedWorld = (geometry, state) => evaluateBones(geometry.graph, poseEntries(geometry.graph, state.trialPose ?? empty));
+  const selectedChain = () => ikFor(present()).find(item => item.key === ikSelection);
+
+  function syncIkCoordinates(point) {
+    for (const [axis, id] of ['ik-x', 'ik-y'].entries()) el(id).value = point ? formatted(point[axis]) : '';
+  }
+
+  function refreshIk(state) {
+    const enabled = usingIk();
+    el('pose-method-field').hidden = mode !== 'pose';
+    el('ik-fields').hidden = !enabled;
+    if (!enabled) return;
+    const available = ikFor(state);
+    const field = el('ik-chain');
+    field.replaceChildren(...available.map(chain => new Option(chain.label, chain.key)));
+    field.value = ikSelection;
+    const chain = available.find(item => item.key === ikSelection);
+    el('ik-status').textContent = chain.reason || (state.showBones === false
+      ? 'キャンバスで動かすには「骨格を表示」をオンにしてください。'
+      : !chain.b.visible ? 'キャンバスで動かすには、このボーンを表示してください。'
+        : 'ひし形をドラッグして手足を動かします。');
+    el('ik-reset').textContent = chain.key.endsWith('Arm') ? 'この腕を初期姿勢に戻す' : 'この脚を初期姿勢に戻す';
+    for (const id of ['ik-flip', 'ik-reset', 'ik-x', 'ik-y']) el(id).disabled = Boolean(chain.reason);
+    syncIkCoordinates(chain.a && chainPoints(chain, posedWorld(ikGeometry, state)).end);
+  }
+
+  el('pose-method').onchange = () => {
+    ikHover = null;
+    api.refresh();
+  };
+  el('ik-chain').onchange = event => {
+    ikSelection = event.target.value;
+    api.refresh();
+    el('ik-chain').focus();
+  };
+  el('ik-guides').onchange = () => api.draw();
 
   function ensure(state) {
     state.bones ??= [];
@@ -155,7 +212,8 @@ export function createEditorRig(api) {
     for (const item of bones) if (item.parentId === null) appendBranch(item, 1);
     el('bone-tree').replaceChildren(...rows);
     boneFields.hidden = mode !== 'bones' || !bone;
-    poseFields.hidden = mode !== 'pose' || !bone;
+    poseFields.hidden = mode !== 'pose' || !bone || usingIk();
+    refreshIk(state);
     el('pose-actions').hidden = mode !== 'pose';
     el('binding-fields').hidden = mode !== 'bones';
     if (bone) {
@@ -216,7 +274,7 @@ export function createEditorRig(api) {
     let posed = fitting?.preview ? { ...state, ...fitting.preview } : state;
     if (draft?.state) posed = draft.state;
     const bones = posed.bones ?? empty, graph = graphFor(bones), rest = cachedRest;
-    const world = mode === 'pose' ? evaluateBones(graph, poseEntries(graph, posed.trialPose ?? empty)) : rest;
+    const world = mode === 'pose' ? draft?.ikResult?.world ?? evaluateBones(graph, poseEntries(graph, posed.trialPose ?? empty)) : rest;
     const parts = mode === 'pose' ? state.parts.map(part => part.boneId == null ? part :
       transformPartBetween(part, rest.get(part.boneId), world.get(part.boneId))) : state.parts;
     const lines = bones.filter(bone => bone.visible).map(bone => {
@@ -226,6 +284,19 @@ export function createEditorRig(api) {
         parent: bone.parentId == null ? null : [parent.x, parent.y] };
     });
     const shown = posed.showBones ?? true;
+    const ikActive = usingIk();
+    const selectedLine = ikActive ? null : selected;
+    drawnIk = ikActive && shown ? ikFor(state).map(chain => ikHandle(chain, world)).filter(Boolean) : [];
+    let ikGuide;
+    if (ikActive && shown && el('ik-guides').checked) {
+      const chain = selectedChain();
+      if (chain.a) {
+        const points = chainPoints(chain, world);
+        ikGuide = { ...points, inner: Math.abs(chain.a.length - chain.b.length), outer: chain.a.length + chain.b.length,
+          direction: draft?.ikResult?.solution.bend ?? bendDirection(points.base, points.joint, points.end) ??
+            posed.ikBends?.[chain.key]?.direction ?? chain.defaultBend };
+      }
+    }
     const geometry = mode === 'bones' && shown && !fitting ? restGeometry(posed, graph, rest) : null;
     const activeJoint = selected && jointKey(selected, selectedEnd);
     const paired = geometry && activeJoint && oppositeJoint(geometry, activeJoint);
@@ -239,6 +310,9 @@ export function createEditorRig(api) {
         .map(source => jointMidpoint(geometry, source, pickedPoints)).filter(Boolean) : [];
     return { state: { ...state, parts }, tool: { mode: 'rig', operation: mode, lines: (shown || fitting) ? lines : [], joints,
       fitPoints: fitting?.points.filter(Boolean),
+      ikHandles: drawnIk, ikSelection, ikHover, ikGuide, ikDragging: draft?.operation === 'ik',
+      ikDrag: draft?.ikResult?.solution,
+      ikSolveMs: draft?.ikSolveMs,
       activeJoint, paired, hovered, reference: mode === 'bones' ? posed.rigReference : null,
       axis: mode === 'bones' && el('show-symmetry-axis').checked ? posed.symmetryAxis ?? state.canvas.width / 2 : null,
       guideY: paired ? jointDrag ? jointDrag.guides.y.find(guide => guide.id === 'opposite')?.value : geometry.points.get(paired)[1] : null,
@@ -246,7 +320,8 @@ export function createEditorRig(api) {
       otherMidpoints,
       pickPoint: geometry ? pendingPoints?.[0] : null,
       snapped: jointDrag?.snapped ?? {},
-      alpha: posed.boneOpacity ?? 0.85, selected, highlighted: new Set(parts.filter(part => selected && part.boneId === selected)
+      alpha: posed.boneOpacity ?? 0.85, selected: selectedLine,
+      highlighted: new Set(parts.filter(part => selectedLine && part.boneId === selectedLine)
         .map(part => part.id)) } };
   }
 
@@ -299,6 +374,16 @@ export function createEditorRig(api) {
       return false;
     }
     const { tool } = rigState(present());
+    if (usingIk()) {
+      const hit = hitIk(point, screenScale);
+      if (!hit) return false;
+      ikSelection = hit.key;
+      if (hit.reason) { api.refresh(); api.status(hit.reason); return false; }
+      const state = present(), geometry = ikGeometry;
+      draft = { operation: 'ik', origin: point, hit, geometry, world: posedWorld(geometry, state) };
+      api.refresh();
+      return true;
+    }
     if (mode === 'bones') {
       if (pendingPoints) {
         pendingPoints.push(point);
@@ -371,7 +456,22 @@ export function createEditorRig(api) {
       })[0]?.joint;
   }
 
-  function hover(point, zoom) {
+  function hitIk(point, scale) {
+    const hits = drawnIk.map(handle => ({ handle, distance: Math.hypot(
+      (point[0] - handle.point[0]) * scale[0], (point[1] - handle.point[1]) * scale[1]) }))
+      .filter(item => item.distance <= 14)
+      .sort((a, b) => a.distance - b.distance);
+    const closest = hits[0];
+    return hits.find(item => item.handle.key === ikSelection && item.distance <= closest.distance + 0.5)?.handle ??
+      closest?.handle;
+  }
+
+  function hover(point, zoom, screenScale = [zoom, zoom]) {
+    if (usingIk() && !draft) {
+      const hit = point && hitIk(point, screenScale);
+      if ((hit?.key ?? null) !== ikHover) { ikHover = hit?.key ?? null; api.draw(); }
+      return hit ? hit.reason ? 'not-allowed' : 'grab' : '';
+    }
     if (mode !== 'bones' || draft) return '';
     if (pendingPoints || fitting) return point ? 'crosshair' : '';
     const operation = el('rest-tool').value;
@@ -386,6 +486,15 @@ export function createEditorRig(api) {
 
   function move(point, _time, alt = false) {
     if (!draft) return;
+    if (draft.operation === 'ik') {
+      draft.latest = point;
+      draft.frame ??= requestAnimationFrame(() => {
+        if (!draft || draft.operation !== 'ik') return;
+        draft.frame = undefined;
+        updateIkDrag();
+      });
+      return;
+    }
     const state = ensure(structuredClone(present()));
     const { origin, hit, fromStart } = draft;
     const dx = point[0] - origin[0], dy = point[1] - origin[1];
@@ -432,6 +541,56 @@ export function createEditorRig(api) {
     }
   }
 
+  function updateIkDrag() {
+    const { hit, origin, latest, geometry, world, ikResult } = draft;
+    if (!latest) return;
+    draft.latest = null;
+    const target = hit.point.map((value, index) => value + (latest[index] - origin[index]));
+    if (!ikResult && target.every((value, index) => value === hit.point[index])) return;
+    const started = measure ? performance.now() : 0;
+    try {
+      draft.ikResult = poseWithIk(present(), hit, geometry, world, target, { previous: ikResult?.solution });
+      draft.ikBlocked = false;
+      if (measure) draft.ikSolveMs = performance.now() - started;
+      if (el('ik-precision').open) syncIkCoordinates(draft.ikResult.solution.reached);
+    } catch (error) {
+      draft.ikBlocked = true;
+      api.status(error.message);
+    }
+    api.draw();
+  }
+
+  function applyIk(state, result) {
+    state.trialPose = result.trialPose;
+    if (result.ikBends) state.ikBends = result.ikBends;
+    else delete state.ikBends;
+  }
+
+  function editIk(targetFor, options) {
+    if (!usingIk()) return;
+    edit(state => {
+      const chain = selectedChain();
+      if (!chain.a || chain.reason) return;
+      const world = posedWorld(ikGeometry, state);
+      const end = chainPoints(chain, world).end;
+      applyIk(state, poseWithIk(state, chain, ikGeometry, world, targetFor(end), options));
+    });
+  }
+
+  el('ik-flip').onclick = () => editIk(point => point, { flip: true });
+  el('ik-reset').onclick = () => editIk(point => point, { reset: true });
+  for (const [axis, id] of ['ik-x', 'ik-y'].entries()) {
+    const field = el(id);
+    field.onchange = () => {
+      const value = field.valueAsNumber;
+      if (Number.isFinite(value)) editIk(point => point.map((coordinate, index) => index === axis ? value : coordinate));
+      else api.refresh();
+    };
+    field.onkeydown = event => {
+      if (event.key === 'Enter') { event.preventDefault(); field.blur(); }
+    };
+  }
+
   function snapModifier(alt) {
     if (draft?.operation === 'joint' && draft.lastPoint) move(draft.lastPoint, undefined, alt);
   }
@@ -445,6 +604,15 @@ export function createEditorRig(api) {
   }
 
   function end(commit) {
+    if (draft?.operation === 'ik') {
+      cancelAnimationFrame(draft.frame);
+      if (commit) updateIkDrag();
+      const result = commit && !draft.ikBlocked && draft.ikResult;
+      draft = null;
+      if (result) edit(state => applyIk(state, result));
+      else api.refresh();
+      return;
+    }
     const state = draft?.state, operation = draft?.operation;
     draft = null;
     if (commit && state && operation === 'reference') api.update(target => { target.rigReference = state.rigReference; });
@@ -493,7 +661,7 @@ export function createEditorRig(api) {
   });
   poseFields.onchange = event => edit(state => {
     const bone = state.bones.find(item => item.id === selected), field = event.target;
-    if (mode !== 'pose' || !bone || bone.locked) return;
+    if (mode !== 'pose' || usingIk() || !bone || bone.locked) return;
     if (!Number.isFinite(field.valueAsNumber)) throw new Error('有限の数値を入力してください。');
     trialChange(state, bone, { [field.name]: field.valueAsNumber });
   });
@@ -625,10 +793,15 @@ export function createEditorRig(api) {
   };
   function key(event) {
     const direction = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[event.key];
-    if (!direction || mode !== 'bones' || el('rest-tool').value !== 'joint' || !selected ||
-        event.ctrlKey || event.metaKey || event.altKey) return false;
-    const target = jointKey(selected, selectedEnd);
+    if (!direction || event.ctrlKey || event.metaKey || event.altKey) return false;
     const distance = event.shiftKey ? 10 : 1;
+    if (usingIk()) {
+      if (selectedChain().reason) return false;
+      editIk(point => point.map((value, index) => value + distance * direction[index]));
+      return true;
+    }
+    if (mode !== 'bones' || el('rest-tool').value !== 'joint' || !selected) return false;
+    const target = jointKey(selected, selectedEnd);
     edit(state => {
       const geometry = restGeometry(state);
       const point = geometry.points.get(target);
@@ -642,7 +815,7 @@ export function createEditorRig(api) {
   el('reset-bone-pose').onclick = () => edit(state => {
     state.trialPose = state.trialPose.filter(item => item.boneId !== selected);
   });
-  el('reset-pose').onclick = () => edit(state => { state.trialPose = []; });
+  el('reset-pose').onclick = () => edit(state => { state.trialPose = []; delete state.ikBends; });
   el('unbound-only').onchange = refresh;
   function assign(id) {
     const activePart = api.selectedPart();
@@ -664,6 +837,10 @@ export function createEditorRig(api) {
     },
     reset() {
       mode = selected = draft = fitting = null;
+      el('pose-method').value = 'fk';
+      el('ik-guides').checked = el('ik-precision').open = false;
+      ikSelection = 'leftArm';
+      ikHover = null;
       selectedEnd = 'start';
       hovered = null;
       el('rest-tool').value = 'joint';

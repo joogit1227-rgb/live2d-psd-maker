@@ -3,6 +3,7 @@ import { imagePoint, imageTransform, neutralTransform } from '../phase1/desktop/
 import { croppedPlacement, decodeTile, tileSize, verifyPolygon } from '../phase3a/mask.mjs';
 import { exportMasked } from '../phase3a/bitmap.mjs';
 import { evaluateBones, identity, transformPartBetween, validateRigState } from '../phase4/rig.mjs';
+import { pruneIkBends, validateIkBends } from '../phase5/ik.mjs';
 
 export const projectKind = 'character-rig-project';
 export const runtimeKind = 'character-rig-preview';
@@ -116,6 +117,7 @@ function usedAssets(project) {
 export function editProject(project, edit, additions = [], maskAdditions = {}) {
   const present = structuredClone(project.present);
   edit(present);
+  pruneIkBends(present);
   if (JSON.stringify(present) === JSON.stringify(project.present)) return project;
   const next = { ...project, present, past: [...project.past, project.present].slice(-historyLimit), future: [] };
   const assets = { ...project.assets, ...Object.fromEntries(additions.map(asset => [asset.id, asset])) };
@@ -201,6 +203,7 @@ function verifyState(state, assets, masks, lineage, version) {
       state.parts.some(part => part.boneId != null)) {
     throw new Error('骨格の参照がありません。');
   }
+  validateIkBends(state);
   if (state.groups.some(group => typeof group.name !== 'string' || !group.name.trim())) {
     throw new Error('グループ名が不正です。');
   }
