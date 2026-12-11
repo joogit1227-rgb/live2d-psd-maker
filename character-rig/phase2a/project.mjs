@@ -1,5 +1,7 @@
 import { validateCharacter } from '../contract/characterValidation.mjs';
 import { imagePoint, imageTransform, neutralTransform } from '../phase1/desktop/scene.mjs';
+import { croppedPlacement, decodeTile, tileSize, verifyPolygon } from '../phase3a/mask.mjs';
+import { exportMasked } from '../phase3a/bitmap.mjs';
 
 export const projectKind = 'character-rig-project';
 export const runtimeKind = 'character-rig-preview';
@@ -109,14 +111,50 @@ function usedAssets(project) {
   return ids;
 }
 
-export function editProject(project, edit, additions = []) {
+export function editProject(project, edit, additions = [], maskAdditions = {}) {
   const present = structuredClone(project.present);
   edit(present);
   if (JSON.stringify(present) === JSON.stringify(project.present)) return project;
   const next = { ...project, present, past: [...project.past, project.present].slice(-historyLimit), future: [] };
   const assets = { ...project.assets, ...Object.fromEntries(additions.map(asset => [asset.id, asset])) };
   next.assets = Object.fromEntries([...usedAssets(next)].map(id => [id, assets[id]]));
+  if (project.version === 2 || maskAdditions.masks) {
+    next.version = 2;
+    const masks = { ...project.masks };
+    for (const [id, mask] of Object.entries(maskAdditions.masks ?? {})) {
+      const { width, height } = assets[mask.assetId];
+      masks[id] = { ...mask, width, height };
+    }
+    const tiles = { ...project.tiles, ...maskAdditions.tiles };
+    const ids = new Set();
+    const tileIds = new Set();
+    for (const state of [...next.past, next.present, ...next.future]) {
+      for (const part of state.parts) if (part.cutout) ids.add(part.cutout.maskId);
+    }
+    for (const id of ids) {
+      for (const tile of Object.values(masks[id].seed ?? {})) tileIds.add(tile);
+      for (const tile of Object.values(masks[id].overrides)) tileIds.add(tile);
+    }
+    next.masks = Object.fromEntries([...ids].map(id => [id, masks[id]]));
+    next.tiles = Object.fromEntries([...tileIds].map(id => [id, tiles[id]]));
+  }
   return next;
+}
+
+export function maskFor(project, part) {
+  return part?.cutout ? project.masks[part.cutout.maskId] : undefined;
+}
+
+export function newMask(assetId, polygon = null) {
+  return { assetId, polygon, seed: null, overrides: {}, outside: false };
+}
+
+export function recordMask(mask, part, tiles = {}, source = part.cutout) {
+  const id = newId('mask');
+  return {
+    part: { ...part, cutout: { maskId: id, method: source?.method ?? 'paint', parentPartId: source?.parentPartId ?? null } },
+    masks: { [id]: mask }, tiles,
+  };
 }
 
 export function undo(project) {
@@ -138,7 +176,7 @@ function indexIds(list) {
   return ids;
 }
 
-function verifyState(state, assets) {
+function verifyState(state, assets, masks, lineage) {
   if (!state?.canvas || !dimensions(state.canvas)) throw new Error('キャンバスの寸法が不正です。');
   const groups = indexIds(state.groups);
   indexIds(state.parts);
@@ -157,6 +195,17 @@ function verifyState(state, assets) {
     if (!asset || !validPlacement(part, asset) || typeof part.name !== 'string' || !part.name.trim() ||
         typeof part.visible !== 'boolean' || typeof part.locked !== 'boolean' ||
         (part.groupId !== null && !groups.has(part.groupId))) throw new Error('パーツの参照または配置が不正です。');
+    if (part.cutout !== undefined) {
+      const cutout = part.cutout;
+      if (!cutout || !masks || !Object.hasOwn(masks, cutout.maskId) || masks[cutout.maskId].assetId !== part.assetId ||
+          !['paint', 'original', 'extract', 'split'].includes(cutout.method) ||
+          (cutout.parentPartId !== null && (!validId(cutout.parentPartId) || cutout.parentPartId === part.id))) {
+        throw new Error('切り抜きのマスクまたは来歴が不正です。');
+      }
+      const previousParent = lineage.get(part.id);
+      if (previousParent !== undefined && previousParent !== cutout.parentPartId) throw new Error('履歴内の分割元が一致しません。');
+      lineage.set(part.id, cutout.parentPartId);
+    }
     if (part.groupId !== previous) {
       if (previous) closed.add(previous);
       if (closed.has(part.groupId)) throw new Error('グループ内の並びが不正です。');
@@ -165,8 +214,36 @@ function verifyState(state, assets) {
   }
 }
 
+function verifyMaskTables(project) {
+  const object = value => value && typeof value === 'object' && !Array.isArray(value);
+  if (!object(project.masks) || !object(project.tiles)) throw new Error('マスク一覧が不正です。');
+  const checked = new Set();
+  for (const [id, mask] of Object.entries(project.masks)) {
+    const asset = mask && Object.hasOwn(project.assets, mask.assetId) && project.assets[mask.assetId];
+    if (!validId(id) || !asset || mask.width !== asset.width || mask.height !== asset.height ||
+        typeof mask.outside !== 'boolean' || !object(mask.overrides) ||
+        (mask.seed !== null && !object(mask.seed)) || (mask.outside && mask.polygon === null)) {
+      throw new Error('マスクの参照または寸法が不正です。');
+    }
+    if (mask.polygon !== null) verifyPolygon(mask.polygon, asset);
+    for (const [map, seed] of [[mask.seed, true], [mask.overrides, false]]) {
+      for (const [pos, tileId] of Object.entries(map ?? {})) {
+        const match = /^(0|[1-9]\d*),(0|[1-9]\d*)$/.exec(pos);
+        if (!match || Number(match[1]) * tileSize >= asset.width || Number(match[2]) * tileSize >= asset.height ||
+            !validId(tileId) || !Object.hasOwn(project.tiles, tileId)) {
+          throw new Error('マスクタイルの位置または参照が不正です。');
+        }
+        const check = tileId + ':' + seed;
+        if (!checked.has(check)) { decodeTile(project.tiles[tileId], seed); checked.add(check); }
+      }
+    }
+  }
+  const referenced = new Set([...checked].map(check => check.split(':')[0]));
+  if (Object.keys(project.tiles).some(id => !referenced.has(id))) throw new Error('未参照のマスクタイルがあります。');
+}
+
 export function verifyProjectStructure(project) {
-  if (project?.kind !== projectKind || project.version !== 1 || !validId(project.id) ||
+  if (project?.kind !== projectKind || ![1, 2].includes(project.version) || !validId(project.id) ||
       !Array.isArray(project.past) || !Array.isArray(project.future) ||
       project.past.length + project.future.length > historyLimit ||
       !project.assets || typeof project.assets !== 'object' || Array.isArray(project.assets)) {
@@ -181,7 +258,24 @@ export function verifyProjectStructure(project) {
         !/^[a-f0-9]{64}$/.test(asset.sha256) || typeof asset.data !== 'string' ||
         asset.data.length !== 4 * Math.ceil(asset.byteLength / 3)) throw new Error('素材情報が不正です。');
   }
-  for (const state of [...project.past, project.present, ...project.future]) verifyState(state, project.assets);
+  if (project.version === 2) verifyMaskTables(project);
+  else if (project.masks || project.tiles) throw new Error('マスク付きプロジェクトにはバージョン2が必要です。');
+  const refs = new Set();
+  const lineage = new Map();
+  for (const state of [...project.past, project.present, ...project.future]) {
+    verifyState(state, project.assets, project.masks, lineage);
+    for (const part of state.parts) if (part.cutout) refs.add(part.cutout.maskId);
+  }
+  if (Object.keys(project.masks ?? {}).some(id => !refs.has(id))) throw new Error('未参照のマスクがあります。');
+  const visited = new Set();
+  for (const start of lineage.keys()) {
+    const chain = new Set();
+    for (let id = start; lineage.has(id) && !visited.has(id); id = lineage.get(id)) {
+      if (chain.has(id)) throw new Error('分割元の参照が循環しています。');
+      chain.add(id);
+    }
+    for (const id of chain) visited.add(id);
+  }
 }
 
 export async function parseProject(file, decode = decodeImage) {
@@ -247,15 +341,33 @@ async function webpToPng(bytes) {
 
 export async function exportRuntime(project, convert = webpToPng) {
   const assets = [], images = {};
-  for (const id of new Set(project.present.parts.map(part => part.assetId))) {
-    const source = project.assets[id];
+  const parts = [];
+  const emitted = new Map();
+  for (const part of project.present.parts) {
+    const source = project.assets[part.assetId];
+    const mask = maskFor(project, part);
+    const id = part.cutout?.maskId ?? source.id;
+    if (emitted.has(id)) {
+      parts.push({ ...croppedPlacement(part, emitted.get(id)), assetId: id });
+      continue;
+    }
+    let rect = { x: 0, y: 0 };
     let bytes = base64ToBytes(source.data);
-    if (source.mime === 'image/webp') bytes = await convert(bytes);
+    if (mask) {
+      const image = await decodeImage(bytes, source.mime);
+      try {
+        const result = await exportMasked(image, mask, project.tiles, source);
+        bytes = new Uint8Array(await result.blob.arrayBuffer());
+        rect = result.rect;
+      } finally { image.close(); }
+    } else if (source.mime === 'image/webp') bytes = await convert(bytes);
     const path = 'assets/' + id + '.png';
     assets.push({ id, path, byteLength: bytes.length, sha256: await sha256(bytes) });
     images[path] = bytesToBase64(bytes);
+    emitted.set(id, rect);
+    parts.push({ ...croppedPlacement(part, rect), assetId: id });
   }
-  const character = runtimeCharacter(project, assets);
+  const character = runtimeCharacter({ ...project, present: { ...project.present, parts } }, assets);
   const errors = validateCharacter(character);
   if (errors.length) throw new Error('書き出しデータが不正です。' + errors[0]);
   const file = new Blob([JSON.stringify({ kind: runtimeKind, version: 1, character, images })], { type: 'application/json' });

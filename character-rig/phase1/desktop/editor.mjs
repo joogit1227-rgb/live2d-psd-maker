@@ -1,4 +1,5 @@
 import { createEditorCanvas } from './editorCanvas.mjs';
+import { createEditorTools } from './editorTools.mjs';
 import {
   changePivot, editProject, exportRuntime, makePart, newProject, parseProject, readImage,
   redo, serializeProject, undo, validPlacement, writeProject,
@@ -7,9 +8,15 @@ import {
 const el = id => document.getElementById(id);
 const partFields = el('part-fields');
 const groupFields = el('group-fields');
-let project = newProject(), saved = project, selection = null, preview = null;
-let busy = false, fileHandle = null, canvas;
-const unsaved = () => project !== saved;
+let project = newProject(), selection = null, preview = null;
+let busy = false, fileHandle = null, canvas, tools;
+const versions = new WeakMap();
+let saved = version(project);
+function version(value) {
+  if (!versions.has(value)) versions.set(value, Symbol());
+  return versions.get(value);
+}
+const unsaved = () => version(project) !== saved;
 const status = message => { el('status').textContent = message; };
 const selectedPart = () => project.present.parts.find(part => part.id === selection);
 const selectedGroup = () => project.present.groups.find(group => group.id === selection);
@@ -18,7 +25,7 @@ const busyButtons = ['new', 'open', 'save', 'export', 'import-original', 'import
 function draw() {
   const state = preview ? { ...project.present, parts: project.present.parts
     .map(part => part.id === preview.id ? preview : part) } : project.present;
-  canvas.render(state, project.assets, selection);
+  canvas.render(state, project.assets, selection, tools.describe(), project);
 }
 
 function layerButton(item, label, type) {
@@ -27,6 +34,7 @@ function layerButton(item, label, type) {
   button.className = type;
   button.textContent = label;
   button.setAttribute('aria-pressed', String(selection === item.id));
+  button.disabled = busy || tools.pending();
   button.addEventListener('click', () => select(item.id));
   return button;
 }
@@ -71,12 +79,22 @@ function refresh() {
     el('original-layer').value = original.layer;
     el('original-opacity').value = original.opacity * 100;
   }
-  for (const id of busyButtons) el(id).disabled = busy;
-  el('undo').disabled = busy || project.past.length === 0;
-  el('redo').disabled = busy || project.future.length === 0;
-  for (const id of ['delete', 'up', 'down']) el(id).disabled = busy || !selection;
+  lockActions();
+  tools.refresh();
   el('dirty').textContent = unsaved() ? '未保存' : '';
   draw();
+}
+
+function lockActions() {
+  const editing = tools.pending();
+  for (const id of busyButtons) el(id).disabled = busy || editing;
+  el('undo').disabled = busy || editing || project.past.length === 0;
+  el('redo').disabled = busy || editing || project.future.length === 0;
+  for (const id of ['delete', 'up', 'down']) el(id).disabled = busy || editing || !selection;
+  for (const row of el('layers').querySelectorAll('button')) row.disabled = busy || editing;
+  partFields.inert = editing || busy;
+  groupFields.inert = editing || busy;
+  if (editing || busy) el('original-fields').disabled = true;
 }
 
 function select(id) { selection = id; refresh(); }
@@ -89,7 +107,7 @@ function adopt(next) {
 function update(change, images) { adopt(editProject(project, change, images)); }
 
 async function operation(action) {
-  if (busy) return;
+  if (busy || tools.pending()) return;
   busy = true;
   refresh();
   try { await action(); }
@@ -120,7 +138,7 @@ async function save() {
   });
   await writeProject(handle, file);
   fileHandle = handle;
-  saved = project;
+  saved = version(project);
   status('プロジェクトを保存しました。');
   return true;
 }
@@ -141,9 +159,11 @@ async function canReplace() {
 async function open(file, handle) {
   const next = await parseProject(file);
   await canvas.prepare(Object.values(next.assets));
-  saved = next;
+  saved = version(next);
   fileHandle = handle;
   selection = null;
+  tools.reset();
+  canvas.clearMasks();
   adopt(next);
   canvas.fit();
   status('プロジェクトを開きました。');
@@ -206,10 +226,31 @@ function shiftLayer(direction) {
 }
 
 async function init() {
+  tools = createEditorTools({
+    project: () => project, selected: selectedPart, busy: () => busy, draw, refresh, status, lockActions,
+    sourceImage: id => canvas.sourceImage(id), cancelPointer: () => canvas.cancelTool(),
+    replaceMask(change) {
+      adopt(editProject(project, state => {
+        const index = state.parts.findIndex(part => part.id === change.part.id);
+        state.parts[index] = change.part;
+      }, [], change));
+    },
+    addMasks(changes, replaceId) {
+      const additions = { masks: Object.assign({}, ...changes.map(change => change.masks)),
+        tiles: Object.assign({}, ...changes.map(change => change.tiles)) };
+      selection = changes[0].part.id;
+      adopt(editProject(project, state => {
+        const parts = changes.map(change => change.part);
+        if (replaceId) state.parts.splice(state.parts.findIndex(item => item.id === replaceId), 1, ...parts);
+        else for (const part of parts) insertPart(state.parts, part);
+      }, [], additions));
+    },
+  });
   canvas = await createEditorCanvas(el('viewport'), {
     busy: () => busy,
     zoom: value => { el('zoom').value = Math.round(value * 100) + '％'; },
     select,
+    toolStart: tools.start, toolMove: tools.move, toolHover: tools.toolHover, toolEnd: tools.end,
     preview(part, diff) {
       try { preview = editPart(part, diff); draw(); }
       catch { preview = null; draw(); }
@@ -228,9 +269,10 @@ async function init() {
   el('new').onclick = () => operation(async () => {
     if (!await canReplace()) return;
     const next = newProject();
-    saved = next;
+    saved = version(next);
     fileHandle = null;
     selection = null;
+    tools.reset();
     adopt(next);
     canvas.fit();
     status('新規プロジェクトを作成しました。');
@@ -303,7 +345,7 @@ async function init() {
   el('actual').onclick = canvas.actual;
   for (const form of [partFields, groupFields]) form.onsubmit = event => event.preventDefault();
   partFields.onchange = event => {
-    if (busy) return;
+    if (busy || tools.pending()) return;
     const field = event.target;
     const value = field.type === 'checkbox' ? field.checked : field.type === 'number' ? field.valueAsNumber : field.value;
     try {
@@ -312,26 +354,30 @@ async function init() {
     } catch (error) { status(error.message); refresh(); }
   };
   groupFields.onchange = event => {
-    if (busy) return;
+    if (busy || tools.pending()) return;
     const name = event.target.value.trim();
     if (name) update(state => { state.groups.find(group => group.id === selection).name = name; });
     else refresh();
   };
   el('original-fields').onchange = () => {
-    if (busy) return;
+    if (busy || tools.pending()) return;
     const value = el('original-opacity').valueAsNumber / 100;
     if (!(value >= 0 && value <= 1)) { refresh(); return; }
     update(state => Object.assign(state.original, { opacity: value,
       visible: el('original-visible').checked, layer: el('original-layer').value }));
   };
   window.addEventListener('beforeunload', event => {
-    if (unsaved()) { event.preventDefault(); event.returnValue = ''; }
+    if (unsaved() || tools.pending()) { event.preventDefault(); event.returnValue = ''; }
   });
+  window.addEventListener('blur', () => { if (!busy && tools.pending()) tools.cancel(); });
   window.addEventListener('keydown', event => {
-    if (busy || event.target.closest?.('input,select,textarea,dialog')) return;
+    if (busy || event.target.closest?.('dialog')) return;
+    if (tools.key(event)) { event.preventDefault(); return; }
+    if (event.target.closest?.('input,select,textarea')) return;
     if ((event.ctrlKey || event.metaKey) && ['z', 'y'].includes(event.key.toLowerCase())) {
       event.preventDefault();
-      adopt(event.shiftKey || event.key.toLowerCase() === 'y' ? redo(project) : undo(project));
+      const forward = event.shiftKey || event.key.toLowerCase() === 'y';
+      if (!tools.history(forward) && !tools.pending()) adopt(forward ? redo(project) : undo(project));
     }
   });
 }

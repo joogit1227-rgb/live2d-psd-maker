@@ -16,6 +16,8 @@ h2 { font-size: 15px; margin: 0 0 8px; }
 .toolbar, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .actions { margin-bottom: 8px; }
 .divider { height: 25px; border-left: 1px solid var(--border); margin: 0 4px; }
+.modes { margin-left: auto; }
+.modes [aria-pressed="true"] { background: #dceef4; border-color: #19738e; font-weight: 650; }
 button, input, select { font: inherit; color: inherit; }
 button { padding: 5px 9px; border: 1px solid var(--border); border-radius: 5px; background: #fff; cursor: pointer; }
 button:hover:not(:disabled) { background: #eaf4f7; }

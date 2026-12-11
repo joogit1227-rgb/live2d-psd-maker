@@ -7,8 +7,9 @@ import { createScene, imagePoint } from '../phase1/desktop/scene.mjs';
 import { readRuntime } from './stage-runtime.mjs';
 
 const points = [[0, 0], [4, 6], [8, 8]];
-const out = new URL('../../.still2rig-psd/phase2a-test/', import.meta.url);
-const paths = process.argv.slice(2);
+const phase3a = process.argv.includes('--phase3a');
+const out = new URL(phase3a ? '../../.still2rig-psd/phase3a-qa/' : '../../.still2rig-psd/phase2a-test/', import.meta.url);
+const paths = process.argv.slice(2).filter(arg => arg !== '--phase3a');
 assert.ok(paths.length, 'Pass a browser-exported .rigpreview file');
 
 function dartCommand() {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { readPngRgba } from '../../src/psd.mjs';
@@ -16,7 +16,9 @@ const device = (...args) => execFileSync(adb, ['-s', serial, ...args], { timeout
 const shell = (...args) => device('shell', '-n', '-T', ...args).toString('utf8').trim();
 const app = 'local.live2d4psd.phase2a_rig_preview';
 const apk = fileURLToPath(new URL('../../.still2rig-psd/phase2a-android/build/app/outputs/flutter-apk/app-debug.apk', import.meta.url));
-const evidence = new URL('../../.still2rig-psd/phase2a-test/', import.meta.url);
+const disjoint = process.argv.includes('--disjoint');
+const name = disjoint ? basename(process.argv[2], '.rigpreview').replace(/[^a-z0-9-]/gi, '-') : 'placement';
+const evidence = new URL(disjoint ? '../../.still2rig-psd/phase3a-qa/' : '../../.still2rig-psd/phase2a-test/', import.meta.url);
 const { character, images } = await readRuntime(process.argv[2]);
 await mkdir(evidence, { recursive: true });
 const textures = new Map();
@@ -47,7 +49,7 @@ try {
 }
 assert.ok(bounds, 'Flutter placement view failed to start');
 const [left, top, right, bottom] = bounds;
-const screenPath = new URL('android-placement.png', evidence);
+const screenPath = new URL('android-' + name + '.png', evidence);
 await writeFile(screenPath, device('exec-out', 'screencap', '-p'));
 const screen = readPngRgba(fileURLToPath(screenPath));
 const layers = character.parts.toSorted((a, b) => a.drawOrder - b.drawOrder);
@@ -100,7 +102,9 @@ for (let row = top + 17; row < bottom - 16; row += 4) {
 // texture-pixel boundary may round into the neighboring texel.
 assert.ok(inspected > 50 && matches / inspected > 0.97, JSON.stringify({ inspected, matches, overlap, overlapMatches, alphaMatches }));
 assert.ok(alphaMatches > 10);
-assert.ok(overlapMatches > 4 && overlapMatches / overlap > 0.95, 'Layer overlap differs');
+if (!disjoint) {
+  assert.ok(overlapMatches > 4 && overlapMatches / overlap > 0.95, 'Layer overlap differs');
+}
 const result = { serial, bounds, sampled, inspected, matches, overlap, overlapMatches, alphaMatches };
-await writeFile(new URL('android-result.json', evidence), JSON.stringify(result, null, 2));
+await writeFile(new URL(disjoint ? 'android-' + name + '.json' : 'android-result.json', evidence), JSON.stringify(result, null, 2));
 console.log(JSON.stringify(result));

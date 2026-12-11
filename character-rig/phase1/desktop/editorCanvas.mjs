@@ -2,6 +2,8 @@ import { Application, Container, Graphics, Sprite, Texture, TilingSprite } from 
 import { imagePoint, imageTransform } from './scene.mjs';
 import { placeSprite } from './spritePlacement.mjs';
 import { base64ToBytes, decodeImage } from '../../phase2a/project.mjs';
+import { croppedPlacement, imageLocalPoint, maskBounds, renderMask, tileSize, unite } from '../../phase3a/mask.mjs';
+import { maskCanvas, paintMask } from '../../phase3a/bitmap.mjs';
 
 export async function createEditorCanvas(viewport, callbacks) {
   const app = new Application();
@@ -27,7 +29,11 @@ export async function createEditorCanvas(viewport, callbacks) {
   app.stage.addChild(artwork);
   const textures = new Map();
   const nodes = new Map();
-  let state, assets, selected, handles = [], space = false, gesture;
+  const maskedTextures = new Map();
+  const usedMasks = new Set();
+  const drawnRects = new Map();
+  const measure = new URLSearchParams(location.search).has('measure');
+  let tool, maskData, state, assets, selected, handles = [], space = false, overCanvas = false, gesture;
   let zoom = 1, panX = 0, panY = 0;
 
   function redraw() {
@@ -42,12 +48,13 @@ export async function createEditorCanvas(viewport, callbacks) {
     outline.clear();
     const active = state.parts.find(part => part.id === selected && part.visible && !part.locked);
     handles = [];
-    if (active) {
+    if (active && (!tool || tool.mode === 'place')) {
       const asset = assets[active.assetId];
+      const { x, y, width, height } = drawnRects.get(active.id) ?? { x: 0, y: 0, ...asset };
       const draw = imageTransform(active);
-      const corners = [[0, 0], [asset.width, 0], [asset.width, asset.height], [0, asset.height]]
+      const corners = [[x, y], [x + width, y], [x + width, y + height], [x, y + height]]
         .map(([x, y]) => imagePoint(draw, x, y));
-      const [right, top] = imagePoint(draw, asset.width / 2, 0);
+      const [right, top] = imagePoint(draw, x + width / 2, y);
       const rotation = [right + Math.sin(draw.pose.angle) * 24 / zoom, top - Math.cos(draw.pose.angle) * 24 / zoom];
       outline.poly(corners.flat()).stroke({ color: 0x267da2, width: 1.5 / zoom });
       outline.moveTo(right, top).lineTo(...rotation).stroke({ color: 0x267da2, width: 1.5 / zoom });
@@ -57,6 +64,17 @@ export async function createEditorCanvas(viewport, callbacks) {
         outline.circle(...point, 5 / zoom).fill(kind === 'pivot' ? 0xe79b36 : 0xffffff)
           .stroke({ color: 0x15556d, width: 1.5 / zoom });
       }
+    }
+    if (tool?.points?.length) {
+      outline.poly(tool.points.flat(), Boolean(tool.closed))
+        .stroke({ color: 0x007fa8, width: 2 / zoom });
+      for (const [i, point] of tool.points.entries()) {
+        outline.circle(...point, 4 / zoom).fill(i === tool.vertex ? 0xffab4c : 0xffffff)
+          .stroke({ color: 0x146883, width: 1.5 / zoom });
+      }
+    }
+    if (tool?.brush?.length) {
+      outline.poly(tool.brush.flat(), true).stroke({ color: 0x007fa8, width: 2 / zoom });
     }
     app.render();
     callbacks.zoom(zoom);
@@ -81,20 +99,76 @@ export async function createEditorCanvas(viewport, callbacks) {
     }
   }
 
-  function render(next, projectAssets, selection) {
+  function masked(layer, entry) {
+    const mask = maskData.masks?.[layer.cutout?.maskId];
+    const draft = tool?.stroke?.partId === layer.id ? tool.stroke : null;
+    if (!mask && !draft && !layer.maskColor) return entry;
+    const id = layer.id + ':' + (draft?.id ?? layer.cutout?.maskId ?? 'full') + ':' +
+      (layer.maskColor ?? '') + ':' + Boolean(layer.coverageOnly);
+    usedMasks.add(id);
+    const cached = maskedTextures.get(id);
+    const size = assets[layer.assetId];
+    if (cached && (!draft?.dirty || encloses(cached.rect, draft.dirty))) {
+      if (draft?.dirty) {
+        paintMask(cached.context, entry.image, draft.values, size, draft.dirty, cached.rect, layer.maskColor, layer.coverageOnly);
+        cached.texture.source.update();
+      }
+      return cached;
+    }
+    const values = draft?.values ?? renderMask(mask, maskData.tiles ?? {}, size);
+    const region = draft ? brushRect(unite(cached?.rect ?? maskBounds(values, size), draft.dirty), size) : undefined;
+    const { canvas, rect } = maskCanvas(entry.image, values, size, { region, color: layer.maskColor, coverageOnly: layer.coverageOnly });
+    const texture = Texture.from(canvas);
+    texture.source.scaleMode = 'nearest';
+    const result = { texture, rect, context: draft ? canvas.getContext('2d') : null };
+    if (cached) cached.texture.destroy(true);
+    maskedTextures.set(id, result);
+    return result;
+  }
+
+  function encloses(a, b) {
+    return a.x <= b.x && a.y <= b.y && a.x + a.width >= b.x + b.width && a.y + a.height >= b.y + b.height;
+  }
+
+  function brushRect(rect, size) {
+    if (!rect) return undefined;
+    const x = Math.floor(rect.x / tileSize) * tileSize;
+    const y = Math.floor(rect.y / tileSize) * tileSize;
+    const right = Math.min(size.width, Math.ceil((rect.x + rect.width) / tileSize) * tileSize);
+    const bottom = Math.min(size.height, Math.ceil((rect.y + rect.height) / tileSize) * tileSize);
+    return { x, y, width: right - x, height: bottom - y };
+  }
+
+  function render(next, projectAssets, selection, editing, projectMasks) {
     state = next;
     assets = projectAssets;
     selected = selection;
+    tool = editing;
+    maskData = projectMasks;
     const original = next.original?.visible && { ...next.original, id: 'original' };
-    const layers = next.parts.filter(part => part.visible && part.opacity > 0);
+    let layers = next.parts.filter(part => part.visible && part.opacity > 0);
     if (original) layers[original.layer === 'back' ? 'unshift' : 'push'](original);
+    const focus = next.parts.find(part => part.id === selection);
+    if (tool?.view === 'source' && tool.source) layers = [{ ...tool.source, cutout: null, opacity: 1 }];
+    if (focus && tool?.view === 'mask') layers = [{ ...focus, opacity: 1, maskColor: tool.color, coverageOnly: true }];
+    if (focus && tool?.view === 'overlay') {
+      layers = [{ ...focus, cutout: null, id: 'source-display', opacity: 1 },
+        { ...focus, opacity: tool.overlayOpacity, maskColor: tool.color }];
+    }
+    if (focus && tool?.mode === 'overlap' && tool.view === 'composite') {
+      layers = tool.solo ? [focus] : layers.map(layer => layer.id === focus.id ? layer : { ...layer, opacity: layer.opacity * 0.4 });
+    }
+    usedMasks.clear();
+    drawnRects.clear();
     const wanted = new Set(layers.map(layer => layer.id));
     for (const [id, sprite] of nodes) {
       if (!wanted.has(id)) { sprite.destroy(); nodes.delete(id); }
     }
     layers.forEach((layer, index) => {
-      const entry = textures.get(layer.assetId);
-      if (!entry) return;
+      const source = textures.get(layer.assetId);
+      if (!source) return;
+      const entry = masked(layer, source);
+      if (entry.rect) drawnRects.set(layer.id, entry.rect);
       let sprite = nodes.get(layer.id);
       if (!sprite) {
         sprite = new Sprite(entry.texture);
@@ -104,16 +178,26 @@ export async function createEditorCanvas(viewport, callbacks) {
       sprite.texture = entry.texture;
       const transform = layer.id === 'original'
         ? { pose: { x: 0, y: 0, angle: 0 }, scaleX: 1, scaleY: 1 }
-        : imageTransform(layer);
+        : imageTransform(entry.rect ? croppedPlacement(layer, entry.rect) : layer);
       placeSprite(sprite, { ...transform, opacity: layer.opacity });
       content.setChildIndex(sprite, Math.min(index, content.children.length - 1));
     });
+    for (const [id, entry] of maskedTextures) {
+      if (!usedMasks.has(id)) { entry.texture.destroy(true); maskedTextures.delete(id); }
+    }
     for (const [id, entry] of textures) {
       if (!Object.hasOwn(projectAssets, id)) {
         entry.texture.destroy(true);
         entry.image.close();
         textures.delete(id);
       }
+    }
+    if (tool?.stroke) tool.stroke.dirty = null;
+    if (measure) {
+      app.canvas.dataset.sourceTextures = textures.size;
+      app.canvas.dataset.maskedTextures = maskedTextures.size;
+      app.canvas.dataset.maskedPixels = [...maskedTextures.values()].reduce((sum, entry) =>
+        sum + entry.rect.width * entry.rect.height, 0);
     }
     redraw();
   }
@@ -130,13 +214,6 @@ export async function createEditorCanvas(viewport, callbacks) {
       (app.screen.height - 36) / state.canvas.height, 8)));
   }
 
-  function localPoint(part, x, y) {
-    const { pose, scaleX, scaleY } = imageTransform(part);
-    const dx = x - pose.x, dy = y - pose.y;
-    const c = Math.cos(pose.angle), s = Math.sin(pose.angle);
-    return [(dx * c + dy * s) / scaleX, (-dx * s + dy * c) / scaleY];
-  }
-
   function position(event) {
     const box = app.canvas.getBoundingClientRect();
     return [event.clientX - box.left, event.clientY - box.top];
@@ -145,6 +222,7 @@ export async function createEditorCanvas(viewport, callbacks) {
 
   app.canvas.addEventListener('wheel', event => {
     event.preventDefault();
+    if (gesture?.kind === 'tool') return;
     const screen = position(event);
     const point = toArt(screen);
     zoom = Math.max(0.005, Math.min(16, zoom * Math.exp(-event.deltaY * 0.0015)));
@@ -154,12 +232,15 @@ export async function createEditorCanvas(viewport, callbacks) {
   }, { passive: false });
 
   window.addEventListener('keydown', event => {
-    if (event.code === 'Space' && !event.target.closest?.('button,input,select,textarea,dialog,[contenteditable]')) {
+    if (event.code === 'Space' && !event.target.closest?.('input,select,textarea,dialog,[contenteditable]') &&
+        (overCanvas || !event.target.closest?.('button'))) {
       event.preventDefault();
       space = true;
       app.canvas.style.cursor = 'grab';
     }
   });
+  app.canvas.addEventListener('pointerenter', () => { overCanvas = true; });
+  app.canvas.addEventListener('pointerleave', () => { overCanvas = false; });
   function releaseSpace() { space = false; app.canvas.style.cursor = ''; }
   window.addEventListener('keyup', event => { if (event.code === 'Space') releaseSpace(); });
   window.addEventListener('blur', releaseSpace);
@@ -170,13 +251,17 @@ export async function createEditorCanvas(viewport, callbacks) {
     const point = toArt(screen);
     if (space) {
       gesture = { kind: 'pan', id: event.pointerId, screen, panX, panY };
+    } else if (tool && tool.mode !== 'place') {
+      if (!callbacks.toolStart(point, zoom, event.timeStamp)) return;
+      gesture = { kind: 'tool', id: event.pointerId };
     } else {
       const handle = handles.find(item => Math.hypot(item.point[0] - point[0], item.point[1] - point[1]) <= 8 / zoom);
       const hit = handle ? state.parts.find(part => part.id === selected) : state.parts.findLast(part => {
         if (part.locked || !part.visible || !part.opacity) return false;
-        const [x, y] = localPoint(part, ...point);
+        const [x, y] = imageLocalPoint(part, ...point);
         const asset = assets[part.assetId];
-        return x >= 0 && y >= 0 && x < asset.width && y < asset.height;
+        const rect = drawnRects.get(part.id) ?? { x: 0, y: 0, width: asset.width, height: asset.height };
+        return x >= rect.x && y >= rect.y && x < rect.x + rect.width && y < rect.y + rect.height;
       });
       callbacks.select(hit?.id ?? null);
       if (!hit) return;
@@ -186,6 +271,7 @@ export async function createEditorCanvas(viewport, callbacks) {
   });
 
   app.canvas.addEventListener('pointermove', event => {
+    if (tool?.mode === 'mask' && !gesture) callbacks.toolHover(toArt(position(event)));
     if (gesture?.id !== event.pointerId) return;
     const screen = position(event);
     if (gesture.kind === 'pan') {
@@ -195,11 +281,12 @@ export async function createEditorCanvas(viewport, callbacks) {
       return;
     }
     const [x, y] = toArt(screen);
+    if (gesture.kind === 'tool') { callbacks.toolMove([x, y], event.timeStamp); return; }
     const { hit, point, kind } = gesture;
     let change;
     if (kind === 'move') change = { x: hit.x + x - point[0], y: hit.y + y - point[1] };
     if (kind === 'pivot') {
-      const [pivotX, pivotY] = localPoint(hit, ...localTarget(point, hit, x, y));
+      const [pivotX, pivotY] = imageLocalPoint(hit, ...localTarget(point, hit, x, y));
       change = { pivotX, pivotY };
     }
     if (kind === 'rotation') {
@@ -207,8 +294,8 @@ export async function createEditorCanvas(viewport, callbacks) {
       change = { rotationDeg: ((hit.transform.rotationDeg + delta * 180 / Math.PI + 540) % 360) - 180 };
     }
     if (kind === 'scale') {
-      const [ax, ay] = localPoint(hit, ...point);
-      const [bx, by] = localPoint(hit, x, y);
+      const [ax, ay] = imageLocalPoint(hit, ...point);
+      const [bx, by] = imageLocalPoint(hit, x, y);
       const clamp = value => Math.min(10000, Math.max(1e-6, value));
       change = {
         scaleX: ax === hit.pivotX ? hit.transform.scaleX : clamp(hit.transform.scaleX * (bx - hit.pivotX) / (ax - hit.pivotX)),
@@ -222,13 +309,26 @@ export async function createEditorCanvas(viewport, callbacks) {
   function end(event) {
     if (gesture?.id !== event.pointerId) return;
     const completed = gesture.kind !== 'pan' && event.type === 'pointerup';
+    const isTool = gesture.kind === 'tool';
     gesture = null;
-    callbacks.finish(completed);
+    if (isTool) callbacks.toolEnd(completed);
+    else callbacks.finish(completed);
   }
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) app.canvas.addEventListener(type, end);
   new ResizeObserver(() => {
     app.renderer.resize(viewport.clientWidth, viewport.clientHeight);
     redraw();
   }).observe(viewport);
-  return { prepare, render, fit, actual: () => center(1) };
+  function cancelTool() {
+    if (gesture?.kind !== 'tool') return;
+    const id = gesture.id;
+    gesture = null;
+    if (app.canvas.hasPointerCapture(id)) app.canvas.releasePointerCapture(id);
+  }
+  function clearMasks() {
+    for (const { texture } of maskedTextures.values()) texture.destroy(true);
+    maskedTextures.clear();
+  }
+  return { prepare, render, fit, cancelTool, clearMasks, sourceImage: id => textures.get(id)?.image,
+    actual: () => center(1) };
 }

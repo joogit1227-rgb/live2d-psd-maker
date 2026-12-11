@@ -14,6 +14,12 @@
       <button id="export">Flutter用に書き出す</button><span class="divider"></span>
       <button id="undo">取り消し</button><button id="redo">やり直し</button>
     </div>
+    <nav class="toolbar modes" aria-label="編集モード">
+      <button data-mode="place" aria-pressed="true">配置</button>
+      <button data-mode="polygon" aria-pressed="false">切り抜き</button>
+      <button data-mode="mask" aria-pressed="false">マスク</button>
+      <button data-mode="overlap" aria-pressed="false">重なり確認</button>
+    </nav>
   </header>
   <main>
     <aside class="layers" aria-label="レイヤー">
@@ -25,6 +31,46 @@
     </aside>
     <section id="viewport" aria-label="編集キャンバス"></section>
     <aside class="properties" aria-label="プロパティ">
+      <section id="cut-tools" hidden>
+        <h2>切り抜き</h2>
+        <label>切り出し元 <select id="cut-source"><option value="original">原画</option><option value="part">選択パーツ</option></select></label>
+        <button id="edit-outline">選択パーツの輪郭を再編集</button>
+        <label>新しいパーツ名 <input id="cut-name" placeholder="パーツ"></label>
+        <label>所属グループ <select id="cut-group"></select></label>
+        <p>クリックで頂点を追加し、最初の頂点か「輪郭を閉じる」で閉じます。閉じた輪郭の辺をクリックして頂点を追加できます。</p>
+        <div class="actions">
+          <button id="close-outline">輪郭を閉じる</button><button id="remove-vertex">頂点を削除</button>
+          <button id="accept-outline">追加切り出し</button><button id="split-outline">2つに分割</button>
+          <button id="cancel-outline">取り消し</button>
+        </div>
+      </section>
+      <section id="brush-tools" hidden>
+        <h2>マスク</h2>
+        <label>操作 <select id="brush-action"><option value="add">表示範囲を追加</option><option value="erase">消しゴム</option></select></label>
+        <label>ブラシの直径（素材px） <input id="brush-size" type="number" min="1" max="512" value="32"></label>
+        <div class="grid">
+          <label>硬さ（％） <input id="brush-hardness" type="number" min="0" max="100" value="100"></label>
+          <label>不透明度（％） <input id="brush-strength" type="number" min="0" max="100" value="100"></label>
+        </div>
+        <div class="actions"><button id="mask-invert">マスクを反転</button><button id="mask-reset">マスクをリセット</button></div>
+      </section>
+      <section id="overlap-tools" hidden>
+        <h2>重なり確認</h2>
+        <label class="toggle"><input id="solo-part" type="checkbox"> 選択パーツだけ表示</label>
+        <label>調整幅（素材px） <input id="edge-width" type="number" min="1" max="16" value="2"></label>
+        <div class="actions"><button id="mask-grow">拡張</button><button id="mask-shrink">縮小</button><button id="mask-blur">ぼかし</button></div>
+      </section>
+      <fieldset id="preview-tools" hidden>
+        <legend>プレビュー</legend>
+        <label>表示 <select id="edit-view">
+          <option value="composite">合成結果</option><option value="source">原画・切り出し元</option>
+          <option value="mask">マスクのみ</option><option value="overlay">マスク重ね表示</option>
+        </select></label>
+        <div class="grid">
+          <label>重ね色 <input id="overlay-color" type="color" value="#19b9e2"></label>
+          <label>重ね透明度（％） <input id="overlay-opacity" type="number" min="0" max="100" value="45"></label>
+        </div>
+      </fieldset>
       <h2>パーツの設定</h2>
       <p id="no-selection">一覧かキャンバスからパーツを選択してください。</p>
       <form id="part-fields" hidden>
