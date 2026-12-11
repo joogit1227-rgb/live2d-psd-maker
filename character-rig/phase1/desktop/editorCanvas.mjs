@@ -77,6 +77,35 @@ export async function createEditorCanvas(viewport, callbacks) {
       outline.poly(tool.brush.flat(), true).stroke({ color: 0x007fa8, width: 2 / zoom });
     }
     if (tool?.mode === 'rig') {
+      const guide = (from, to, color, snapped = false) => {
+        outline.moveTo(...from).lineTo(...to)
+          .stroke({ color: 0x302938, width: (snapped ? 4 : 3) / zoom, alpha: 0.7 });
+        outline.moveTo(...from).lineTo(...to)
+          .stroke({ color: snapped ? 0x81efd8 : color, width: (snapped ? 2 : 1) / zoom });
+      };
+      if (tool.axis != null) {
+        guide([tool.axis, 0], [tool.axis, height], 0xdd91f4);
+      }
+      if (tool.guideY != null) {
+        guide([0, tool.guideY], [width, tool.guideY], 0xf3baff, tool.snapped.y === 'opposite');
+      }
+      const midpointRing = (x, y, color, radius) => {
+        outline.circle(x, y, radius / zoom).stroke({ color: 0x302938, width: 3 / zoom });
+        outline.circle(x, y, radius / zoom).stroke({ color, width: 1.5 / zoom });
+      };
+      for (const [x, y] of tool.otherMidpoints) midpointRing(x, y, 0xffd48c, 9);
+      if (tool.midpoint) {
+        const [x, y] = tool.midpoint, { x: snapX, y: snapY } = tool.snapped;
+        guide([0, y], [width, y], 0xffd48c, snapY === 'midpoint' || (snapY === 'opposite' && y === tool.guideY));
+        guide([x, 0], [x, height], 0xffd48c, snapX === 'midpoint');
+        midpointRing(x, y, snapX === 'midpoint' || snapY === 'midpoint' ? 0x81efd8 : 0xffd48c, 10);
+      }
+      if (tool.pickPoint) {
+        outline.circle(...tool.pickPoint, 5 / zoom).fill(0xffd48c).stroke({ color: 0x302938, width: 1.5 / zoom });
+      }
+      for (const point of tool.fitPoints ?? []) {
+        outline.circle(...point, 6 / zoom).fill(0xffd48c).stroke({ color: 0x302938, width: 2 / zoom });
+      }
       for (const part of state.parts) {
         if (!tool.highlighted.has(part.id) || !part.visible) continue;
         const size = assets[part.assetId], rect = drawnRects.get(part.id) ?? { x: 0, y: 0, width: size.width, height: size.height };
@@ -91,10 +120,23 @@ export async function createEditorCanvas(viewport, callbacks) {
           outline.moveTo(...line.parent).lineTo(...line.start).stroke({ color, alpha: tool.alpha * 0.45, width: 1 / zoom });
         }
         outline.moveTo(...line.start).lineTo(...line.end).stroke({ color, alpha: tool.alpha, width: (selectedLine ? 3 : 2) / zoom });
-        outline.circle(...line.start, (selectedLine ? 5 : 3) / zoom).fill({ color, alpha: tool.alpha });
-        if (selectedLine) outline.circle(...line.end, 5 / zoom).stroke({ color, alpha: tool.alpha, width: 2 / zoom });
+        if (tool.operation === 'pose') {
+          outline.circle(...line.start, (selectedLine ? 5 : 3) / zoom).fill({ color, alpha: tool.alpha });
+          if (selectedLine) outline.circle(...line.end, 5 / zoom).stroke({ color, alpha: tool.alpha, width: 2 / zoom });
+        }
+      }
+      const priority = joint => joint.key === tool.activeJoint ? 2 : joint.key === tool.hovered ? 1 : 0;
+      for (const joint of [...tool.joints].sort((a, b) => priority(a) - priority(b))) {
+        const active = joint.key === tool.activeJoint;
+        const hover = joint.key === tool.hovered;
+        const snapped = active && (tool.snapped.x || tool.snapped.y);
+        const color = joint.line.bone.locked ? 0xb1afb6 : active ? snapped ? 0x81efd8 : 0xffca71 :
+          joint.key === tool.paired ? 0xdd91f4 : hover ? 0x81efd8 : 0xe8fbff;
+        outline.circle(...joint.point, (active ? 7 : hover ? 7.5 : 5.5) / zoom).fill({ color, alpha: tool.alpha })
+          .stroke({ color: 0x12617b, alpha: tool.alpha, width: (hover ? 2.5 : 1.5) / zoom });
       }
     }
+    if (measure) app.canvas.dataset.midpointMarkers = (tool?.otherMidpoints?.length ?? 0) + Number(Boolean(tool?.midpoint));
     app.render();
     callbacks.zoom(zoom);
   }
@@ -177,6 +219,9 @@ export async function createEditorCanvas(viewport, callbacks) {
     if (focus && tool?.mode === 'overlap' && tool.view === 'composite') {
       layers = tool.solo ? [focus] : layers.map(layer => layer.id === focus.id ? layer : { ...layer, opacity: layer.opacity * 0.4 });
     }
+    if (tool?.reference?.visible && tool.reference.opacity > 0) {
+      layers.push({ ...tool.reference, id: 'rig-reference' });
+    }
     usedMasks.clear();
     drawnRects.clear();
     const wanted = new Set(layers.map(layer => layer.id));
@@ -195,7 +240,10 @@ export async function createEditorCanvas(viewport, callbacks) {
         content.addChild(sprite);
       }
       sprite.texture = entry.texture;
-      const transform = layer.id === 'original'
+      sprite.blendMode = layer.blend ?? 'normal';
+      const transform = layer.id === 'rig-reference'
+        ? { pose: { x: layer.x, y: layer.y, angle: 0 }, scaleX: layer.scale, scaleY: layer.scale }
+        : layer.id === 'original'
         ? { pose: { x: 0, y: 0, angle: 0 }, scaleX: 1, scaleY: 1 }
         : imageTransform(entry.rect ? croppedPlacement(layer, entry.rect) : layer);
       placeSprite(sprite, { ...transform, opacity: layer.opacity });
@@ -235,7 +283,8 @@ export async function createEditorCanvas(viewport, callbacks) {
 
   function position(event) {
     const box = app.canvas.getBoundingClientRect();
-    return [event.clientX - box.left, event.clientY - box.top];
+    return [(event.clientX - box.left) * app.screen.width / box.width,
+      (event.clientY - box.top) * app.screen.height / box.height];
   }
   const toArt = ([x, y]) => [(x - panX) / zoom, (y - panY) / zoom];
 
@@ -259,7 +308,13 @@ export async function createEditorCanvas(viewport, callbacks) {
     }
   });
   app.canvas.addEventListener('pointerenter', () => { overCanvas = true; });
-  app.canvas.addEventListener('pointerleave', () => { overCanvas = false; });
+  app.canvas.addEventListener('pointerleave', () => {
+    overCanvas = false;
+    if (tool?.mode === 'rig' && !gesture) {
+      callbacks.rigHover?.(null, zoom);
+      if (!space) app.canvas.style.cursor = '';
+    }
+  });
   function releaseSpace() { space = false; app.canvas.style.cursor = ''; }
   window.addEventListener('keyup', event => { if (event.code === 'Space') releaseSpace(); });
   window.addEventListener('blur', releaseSpace);
@@ -271,7 +326,9 @@ export async function createEditorCanvas(viewport, callbacks) {
     if (space) {
       gesture = { kind: 'pan', id: event.pointerId, screen, panX, panY };
     } else if (tool && tool.mode !== 'place') {
-      if (!callbacks.toolStart(point, zoom, event.timeStamp)) return;
+      const box = app.canvas.getBoundingClientRect();
+      const screenScale = [box.width / app.screen.width * zoom, box.height / app.screen.height * zoom];
+      if (!callbacks.toolStart(point, zoom, event.timeStamp, screenScale)) return;
       gesture = { kind: 'tool', id: event.pointerId };
     } else {
       const handle = handles.find(item => Math.hypot(item.point[0] - point[0], item.point[1] - point[1]) <= 8 / zoom);
@@ -291,6 +348,9 @@ export async function createEditorCanvas(viewport, callbacks) {
 
   app.canvas.addEventListener('pointermove', event => {
     if (tool?.mode === 'mask' && !gesture) callbacks.toolHover(toArt(position(event)));
+    if (tool?.mode === 'rig' && !gesture && !space) {
+      app.canvas.style.cursor = callbacks.rigHover?.(toArt(position(event)), zoom) ?? '';
+    }
     if (gesture?.id !== event.pointerId) return;
     const screen = position(event);
     if (gesture.kind === 'pan') {
@@ -300,7 +360,7 @@ export async function createEditorCanvas(viewport, callbacks) {
       return;
     }
     const [x, y] = toArt(screen);
-    if (gesture.kind === 'tool') { callbacks.toolMove([x, y], event.timeStamp); return; }
+    if (gesture.kind === 'tool') { callbacks.toolMove([x, y], event.timeStamp, event.altKey); return; }
     const { hit, point, kind } = gesture;
     let change;
     if (kind === 'move') change = { x: hit.x + x - point[0], y: hit.y + y - point[1] };

@@ -87,6 +87,10 @@ export function validateRigState(state) {
   const graph = orderBones(state.bones, true);
   const trial = poseEntries(graph, state.trialPose);
   const rest = evaluateBones(graph), world = evaluateBones(graph, trial);
+  if (state.jointLinks !== undefined) checkedJointLinks(state.jointLinks, jointPoints(graph, rest));
+  if (state.symmetryAxis !== undefined && !Number.isFinite(state.symmetryAxis)) {
+    throw new Error('左右対称の中心位置が不正です。');
+  }
   for (const bone of state.bones) {
     if (typeof bone.name !== 'string' || !bone.name.trim() ||
         typeof bone.visible !== 'boolean' || typeof bone.locked !== 'boolean' ||
@@ -109,6 +113,147 @@ export function validateRigState(state) {
   return graph;
 }
 
+export const jointKey = (boneId, end) => boneId + ':' + end;
+
+function samePoint(a, b) {
+  const tolerance = Math.min(1e-7, 1024 * Number.EPSILON * Math.max(1, ...a.map(Math.abs), ...b.map(Math.abs)));
+  return Math.hypot(a[0] - b[0], a[1] - b[1]) <= tolerance;
+}
+
+function jointPoints(graph, world) {
+  return new Map(graph.ordered.flatMap(bone => {
+    const start = world.get(bone.id);
+    return [[jointKey(bone.id, 'start'), [start.x, start.y]],
+      [jointKey(bone.id, 'end'), mapPoint(start, bone.length, 0)]];
+  }));
+}
+
+function checkedJointLinks(links, points) {
+  if (!Array.isArray(links) || links.length > points.size / 2) throw new Error('関節の接続情報が不正です。');
+  const seen = new Set();
+  for (const group of links) {
+    if (!Array.isArray(group) || group.length < 2 || group.length > points.size) throw new Error('関節の接続情報が不正です。');
+    const bones = new Set();
+    const first = points.get(group[0]);
+    for (const key of group) {
+      const point = points.get(key), boneId = typeof key === 'string' ? key.split(':')[0] : '';
+      if (!first || !point || seen.has(key) || bones.has(boneId) || !samePoint(first, point)) {
+        throw new Error('接続した関節の位置または参照が不正です。');
+      }
+      seen.add(key);
+      bones.add(boneId);
+    }
+  }
+  return links;
+}
+
+export function restGeometry(state, graph = orderBones(state.bones ?? [], true), world = evaluateBones(graph)) {
+  const points = jointPoints(graph, world);
+  const legacy = new Map();
+  if (state.jointLinks === undefined) {
+    for (const bone of graph.ordered) {
+      if (bone.parentId === null) continue;
+      const parentEnd = jointKey(bone.parentId, 'end'), start = jointKey(bone.id, 'start');
+      if (!samePoint(points.get(parentEnd), points.get(start))) continue;
+      if (!legacy.has(parentEnd)) legacy.set(parentEnd, [parentEnd]);
+      legacy.get(parentEnd).push(start);
+    }
+  }
+  const links = state.jointLinks ?? [...legacy.values()];
+  const members = new Map(links.flatMap(group => group.map(key => [key, group])));
+  return { graph, world, points, links, members };
+}
+
+export function oppositeJoint(geometry, key) {
+  const [id, end] = key.split(':');
+  const role = geometry.graph.byId.get(id)?.roleId;
+  if (!role?.match(/\.(left|right)$/)) return null;
+  const opposite = role.replace(/(left|right)$/, side => side === 'left' ? 'right' : 'left');
+  const candidates = geometry.graph.ordered.filter(bone => bone.roleId === opposite);
+  if (candidates.length !== 1) return null;
+  const result = jointKey(candidates[0].id, end);
+  return geometry.members.get(key)?.includes(result) ? null : result;
+}
+
+export function alignRestJointHeights(state, action, selected) {
+  const geometry = restGeometry(state);
+  const seen = new Set(), targets = [];
+  const keys = action === 'all' ? geometry.points.keys() : [selected];
+  const first = key => geometry.members.get(key)?.[0] ?? key;
+  for (const key of keys) {
+    if (!geometry.points.has(key)) continue;
+    const opposite = oppositeJoint(geometry, key);
+    if (!opposite) continue;
+    const pair = [first(key), first(opposite)].sort().join('|');
+    if (seen.has(pair)) continue;
+    seen.add(pair);
+    const [x, y] = geometry.points.get(key), [otherX, otherY] = geometry.points.get(opposite);
+    const height = action === 'copy' ? y : y / 2 + otherY / 2;
+    if (action !== 'copy') targets.push([key, [x, height]]);
+    targets.push([opposite, [otherX, height]]);
+  }
+  if (targets.length) moveRestJoints(state, targets, { geometry });
+}
+
+export function moveRestJoints(state, targets, { link = 'off', geometry = restGeometry(state) } = {}) {
+  const points = new Map(geometry.points);
+  const updated = new Map();
+  const assign = (key, point) => {
+    if (!points.has(key) || !point.every(Number.isFinite)) throw new Error('有限の関節座標を指定してください。');
+    for (const endpoint of geometry.members.get(key) ?? [key]) {
+      if (updated.has(endpoint) && !samePoint(updated.get(endpoint), point)) {
+        throw new Error('同じ関節に異なる位置を指定できません。');
+      }
+      updated.set(endpoint, point);
+    }
+  };
+  const axis = state.symmetryAxis ?? state.canvas.width / 2;
+  for (const [key, point] of targets) {
+    assign(key, point);
+    const opposite = link !== 'off' && oppositeJoint(geometry, key);
+    if (opposite) assign(opposite, [link === 'xy' ? 2 * axis - point[0] : geometry.points.get(opposite)[0], point[1]]);
+  }
+  if (![...updated].some(([key, point]) => !samePoint(points.get(key), point))) return;
+  for (const [key, point] of updated) points.set(key, point);
+
+  const local = new Map(), world = new Map([[null, identity]]);
+  for (const bone of geometry.graph.ordered) {
+    const startKey = jointKey(bone.id, 'start'), endKey = jointKey(bone.id, 'end');
+    const start = points.get(startKey), end = points.get(endKey);
+    const changed = !samePoint(start, geometry.points.get(startKey)) || !samePoint(end, geometry.points.get(endKey));
+    if (changed && bone.locked) throw new Error('接続先にロック中のボーンがあります。');
+    const length = changed ? Math.hypot(end[0] - start[0], end[1] - start[1]) : bone.length;
+    if (!(length > 0) || !Number.isFinite(length) || (changed && length < 1e-8)) {
+      throw new Error('始点と終点が重なり、ボーンが短すぎます。');
+    }
+    const angle = changed ? Math.atan2(end[1] - start[1], end[0] - start[0]) : geometry.world.get(bone.id).angle;
+    const parent = world.get(bone.parentId), oldParent = geometry.world.get(bone.parentId);
+    const parentChanged = parent.x !== oldParent.x || parent.y !== oldParent.y || parent.angle !== oldParent.angle;
+    if (changed || parentChanged) {
+      const [x, y] = localPoint(parent, ...start);
+      if (![x, y, angle].every(Number.isFinite)) throw new Error('関節の移動量が範囲を超えています。');
+      local.set(bone.id, { ...bone, x, y, length, rotationDeg: degrees(angle - parent.angle) });
+    }
+    world.set(bone.id, { x: start[0], y: start[1], angle });
+  }
+  state.bones = state.bones.map(bone => local.get(bone.id) ?? bone);
+  state.jointLinks = geometry.links;
+}
+
+export function transformRestSkeleton(state, pivot, scale, offset) {
+  if (!(scale > 0) || !Number.isFinite(scale) || ![...pivot, ...offset].every(Number.isFinite)) {
+    throw new Error('骨格の移動量または倍率が不正です。');
+  }
+  const geometry = restGeometry(state);
+  const axis = state.symmetryAxis ?? state.canvas.width / 2;
+  const nextAxis = pivot[0] + (axis - pivot[0]) * scale + offset[0];
+  if (!Number.isFinite(nextAxis)) throw new Error('左右対称の中心位置が不正です。');
+  const targets = [...geometry.points].filter(([key]) => (geometry.members.get(key)?.[0] ?? key) === key);
+  moveRestJoints(state, targets.map(([key, point]) =>
+    [key, point.map((value, i) => pivot[i] + (value - pivot[i]) * scale + offset[i])]), { geometry });
+  if (axis !== nextAxis) state.symmetryAxis = nextAxis;
+}
+
 export function reparentBone(state, id, parentId) {
   const graph = orderBones(state.bones, true);
   const world = evaluateBones(graph);
@@ -128,6 +273,8 @@ export function removeBone(state, id) {
   if (!bone) return;
   for (const child of state.bones.filter(item => item.parentId === id)) reparentBone(state, child.id, bone.parentId);
   state.bones = state.bones.filter(item => item.id !== id);
+  if (state.jointLinks !== undefined) state.jointLinks = state.jointLinks
+    .map(group => group.filter(key => !key.startsWith(id + ':'))).filter(group => group.length > 1);
   state.trialPose = state.trialPose.filter(item => item.boneId !== id);
   for (const part of state.parts) if (part.boneId === id) part.boneId = null;
 }

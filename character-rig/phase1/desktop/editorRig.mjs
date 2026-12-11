@@ -1,13 +1,32 @@
-import { degrees, evaluateBones, humanTemplate, identity, localPoint, makeBone, mapPoint,
-  orderBones, poseEntries, removeBone, reparentBone, transformPartBetween, validateRigState } from '../../phase4/rig.mjs';
+import { alignRestJointHeights, degrees, evaluateBones, humanTemplate, identity, jointKey, makeBone, mapPoint,
+  moveRestJoints, oppositeJoint, orderBones, poseEntries, removeBone, reparentBone, restGeometry,
+  transformPartBetween, transformRestSkeleton, validateRigState } from '../../phase4/rig.mjs';
+import { validateRigReference } from '../../phase2a/project.mjs';
+import { automaticMidpointSource, automaticMidpointSources, jointMidpoint, snapJointPoint } from '../../phase4/jointGuides.mjs';
+import { fitHumanTemplate, fitLandmarks, humanTemplateLinks } from '../../phase4/fitHumanTemplate.mjs';
 
 export function createEditorRig(api) {
   const el = id => document.getElementById(id);
   const boneFields = el('bone-fields'), poseFields = el('pose-fields');
+  const referenceFields = el('rig-reference-fields');
   const formField = (form, name) => form.elements.namedItem(name);
   const buttons = [...document.querySelectorAll('[data-rig-mode]')];
   const checked = new Set();
   let mode = null, selected = null, draft = null;
+  let fitting = null;
+  const fittingTemplate = () => fitting !== null;
+  let selectedEnd = 'start', hovered = null;
+  let drawnJoints = [];
+  let pickedPoints = [], pendingPoints = null;
+  const hiddenMidpoints = new Set();
+  const midpointSource = () => el('joint-midpoint').value;
+  const effectiveMidpointSource = geometry => midpointSource() === 'auto'
+    ? automaticMidpointSource(geometry, selected && jointKey(selected, selectedEnd)) : midpointSource();
+  const midpoint = (geometry, includeHidden = false) => {
+    const source = effectiveMidpointSource(geometry);
+    return source && (includeHidden || !hiddenMidpoints.has(source)) ? jointMidpoint(geometry, source, pickedPoints) : null;
+  };
+  const formatted = value => Number.isFinite(value) ? value.toFixed(2) : value;
   let cachedBones, cachedGraph, cachedRest;
   const empty = [];
   const present = () => api.project().present;
@@ -31,7 +50,7 @@ export function createEditorRig(api) {
   }
 
   function edit(fn) {
-    if (api.busy() || draft) return;
+    if (api.busy() || draft || fitting) return;
     try {
       api.update(state => {
         ensure(state);
@@ -44,19 +63,23 @@ export function createEditorRig(api) {
     }
   }
 
-  function select(id) {
+  function select(id, end = 'start') {
     if (api.busy() || draft) return;
     selected = id;
+    selectedEnd = end;
     api.refresh();
   }
   function exit() {
-    if (draft || api.busy()) return false;
+    if (draft || fitting || api.busy()) return false;
     mode = null;
+    hovered = null;
+    pendingPoints = null;
     return true;
   }
   for (const button of buttons) button.onclick = () => {
-    if (api.busy() || draft || !api.enter()) return;
+    if (api.busy() || draft || fitting || !api.enter()) return;
     mode = button.dataset.rigMode;
+    pendingPoints = null;
     const state = present();
     selected = selectedBone()?.id ?? api.selectedPart()?.boneId ?? state.bones?.[0]?.id ?? null;
     api.refresh();
@@ -66,7 +89,7 @@ export function createEditorRig(api) {
     const state = present(), bones = state.bones ?? empty;
     const graph = graphFor(bones), world = cachedRest;
     if (!graph.byId.has(selected)) selected = null;
-    const bone = selectedBone(), disabled = api.busy() || pending();
+    const bone = selectedBone(), disabled = api.busy() || pending() || fittingTemplate();
     for (const button of buttons) {
       button.setAttribute('aria-pressed', String(mode === button.dataset.rigMode));
       button.disabled = disabled;
@@ -77,10 +100,48 @@ export function createEditorRig(api) {
     el('rig-tools').inert = disabled;
     el('bone-tree').inert = disabled;
     el('human-template').disabled = disabled || mode !== 'bones' || bones.length > 0;
+    el('fit-human-template').disabled = disabled || mode !== 'bones' || bones.length > 0 || !state.original;
+    el('auto-fit-human').disabled = disabled || mode !== 'bones' || bones.length > 0 || !state.original;
+    el('fit-human-controls').hidden = !fitting;
+    if (fitting) {
+      const next = fitLandmarks[fitting.points.length];
+      const prompt = next ? (next.required ? '' : '任意。') + next.label + 'をクリックしてください。' : '骨格を確認して確定してください。';
+      el('fit-human-instruction').textContent = fitting.error ? fitting.error + '「1つ戻る」で指定し直せます。' : prompt;
+      el('fit-human-back').disabled = fitting.points.length === 0;
+      el('fit-human-skip').disabled = !next || next.required;
+      el('fit-human-apply').disabled = !fitting.preview;
+    }
     el('add-bone').disabled = disabled || mode !== 'bones';
     el('remove-bone').disabled = disabled || mode !== 'bones' || !bone || bone.locked;
     el('show-bones').checked = state.showBones ?? true;
     el('bone-opacity').value = String((state.boneOpacity ?? 0.85) * 100);
+    el('rest-controls').hidden = mode !== 'bones';
+    el('rig-reference-tools').hidden = mode !== 'bones';
+    referenceFields.hidden = !state.rigReference;
+    syncReference(state.rigReference);
+    const referenceOption = el('rest-tool').querySelector('[value="reference"]');
+    referenceOption.disabled = !state.rigReference?.visible || state.rigReference.locked;
+    if (referenceOption.disabled && el('rest-tool').value === 'reference') el('rest-tool').value = 'joint';
+    el('symmetry-axis').value = formatted(fitting?.preview?.symmetryAxis ?? state.symmetryAxis ?? state.canvas.width / 2);
+    el('symmetry-axis').disabled = el('joint-link').value !== 'xy';
+    const geometry = mode === 'bones' ? restGeometry(state, graph, world) : null;
+    const source = geometry && effectiveMidpointSource(geometry);
+    const midpointButton = el('toggle-midpoint');
+    midpointButton.hidden = !geometry || !midpoint(geometry, true);
+    midpointButton.textContent = hiddenMidpoints.has(source) ? 'この中間点を再表示' : 'この中間点を隠す';
+    el('pick-midpoint').setAttribute('aria-pressed', String(pendingPoints !== null));
+    el('use-midpoint-axis').disabled = !geometry || !['shoulders', 'hips', 'custom'].includes(midpointSource()) ||
+      !midpoint(geometry);
+    const hasPair = geometry && selected && oppositeJoint(geometry, jointKey(selected, selectedEnd));
+    el('copy-joint-height').disabled = el('average-joint-height').disabled = !hasPair;
+    el('average-all-heights').disabled = !geometry ||
+      ![...geometry.points.keys()].some(key => oppositeJoint(geometry, key));
+    el('rest-tool-help').textContent = {
+      joint: '関節をドラッグします。重なっている場合は一覧でボーンを選べます。',
+      move: 'キャンバスをドラッグすると骨格全体が移動します。',
+      scale: '上へドラッグすると拡大、下へドラッグすると縮小します。',
+      reference: '参照画像をドラッグして位置を合わせます。倍率は参照画像の欄で変更できます。',
+    }[el('rest-tool').value];
     const rows = [];
     function appendBranch(item, level) {
       const button = document.createElement('button');
@@ -105,16 +166,17 @@ export function createEditorRig(api) {
       const values = { ...bone, roleId: bone.roleId ?? '', parentId: bone.parentId ?? '',
         startX: start.x, startY: start.y, endX: end[0], endY: end[1] };
       for (const field of boneFields.querySelectorAll('input,select')) {
+        if (field.id === 'joint-end') { field.value = selectedEnd; continue; }
         field.disabled = bone.locked && !['locked', 'visible'].includes(field.name);
         if (field.type === 'checkbox') field.checked = values[field.name];
-        else field.value = values[field.name];
+        else field.value = field.type === 'number' ? formatted(values[field.name]) : values[field.name];
       }
       el('mirror-bone').disabled = bone.locked || !mirrorTarget(bone, bones);
       el('pose-bone-name').textContent = bone.name;
       const trial = state.trialPose?.find(item => item.boneId === selected);
       el('pose-root').hidden = bone.parentId !== null;
       for (const input of poseFields.querySelectorAll('input')) {
-        input.value = trial?.[input.name] ?? 0;
+        input.value = formatted(trial?.[input.name] ?? 0);
         input.disabled = bone.locked;
       }
       el('reset-bone-pose').disabled = bone.locked;
@@ -151,7 +213,7 @@ export function createEditorRig(api) {
 
   function rigState(state) {
     if (!active()) return { state, tool: null };
-    let posed = state;
+    let posed = fitting?.preview ? { ...state, ...fitting.preview } : state;
     if (draft?.state) posed = draft.state;
     const bones = posed.bones ?? empty, graph = graphFor(bones), rest = cachedRest;
     const world = mode === 'pose' ? evaluateBones(graph, poseEntries(graph, posed.trialPose ?? empty)) : rest;
@@ -163,16 +225,51 @@ export function createEditorRig(api) {
       return { bone, start: [pose.x, pose.y], end: mapPoint(pose, bone.length, 0),
         parent: bone.parentId == null ? null : [parent.x, parent.y] };
     });
-    return { state: { ...state, parts }, tool: { mode: 'rig', operation: mode, lines: (posed.showBones ?? true) ? lines : [],
+    const shown = posed.showBones ?? true;
+    const geometry = mode === 'bones' && shown && !fitting ? restGeometry(posed, graph, rest) : null;
+    const activeJoint = selected && jointKey(selected, selectedEnd);
+    const paired = geometry && activeJoint && oppositeJoint(geometry, activeJoint);
+    const joints = geometry ? lines.flatMap(line =>
+      ['start', 'end'].map(end => ({ key: jointKey(line.bone.id, end), line, end, point: line[end] }))) : [];
+    drawnJoints = joints;
+    const jointDrag = draft?.operation === 'joint' ? draft : null;
+    const otherMidpoints = geometry && midpointSource() === 'auto'
+      ? automaticMidpointSources
+        .filter(source => source !== effectiveMidpointSource(geometry) && !hiddenMidpoints.has(source))
+        .map(source => jointMidpoint(geometry, source, pickedPoints)).filter(Boolean) : [];
+    return { state: { ...state, parts }, tool: { mode: 'rig', operation: mode, lines: (shown || fitting) ? lines : [], joints,
+      fitPoints: fitting?.points.filter(Boolean),
+      activeJoint, paired, hovered, reference: mode === 'bones' ? posed.rigReference : null,
+      axis: mode === 'bones' && el('show-symmetry-axis').checked ? posed.symmetryAxis ?? state.canvas.width / 2 : null,
+      guideY: paired ? jointDrag ? jointDrag.guides.y.find(guide => guide.id === 'opposite')?.value : geometry.points.get(paired)[1] : null,
+      midpoint: geometry ? jointDrag ? jointDrag.midpoint : midpoint(geometry) : null,
+      otherMidpoints,
+      pickPoint: geometry ? pendingPoints?.[0] : null,
+      snapped: jointDrag?.snapped ?? {},
       alpha: posed.boneOpacity ?? 0.85, selected, highlighted: new Set(parts.filter(part => selected && part.boneId === selected)
         .map(part => part.id)) } };
   }
 
-  function alterGeometry(state, bone, start, end) {
-    const parent = evaluateBones(orderBones(state.bones, true)).get(bone.parentId) ?? identity;
-    const [x, y] = localPoint(parent, ...start);
-    const dx = end[0] - start[0], dy = end[1] - start[1];
-    Object.assign(bone, { x, y, length: Math.hypot(dx, dy), rotationDeg: degrees(Math.atan2(dy, dx) - parent.angle) });
+  function syncGeometry(state) {
+    const graph = graphFor(state.bones);
+    const bone = graph.byId.get(selected);
+    if (!bone) return;
+    const start = cachedRest.get(bone.id), end = mapPoint(start, bone.length, 0);
+    for (const [name, value] of Object.entries({ startX: start.x, startY: start.y,
+      endX: end[0], endY: end[1], length: bone.length, rotationDeg: bone.rotationDeg })) {
+      formField(boneFields, name).value = formatted(value);
+    }
+  }
+
+  function syncReference(reference) {
+    if (!reference) return;
+    for (const field of referenceFields.querySelectorAll('input,select')) {
+      const value = reference[field.name];
+      if (field.type === 'checkbox') field.checked = value;
+      else if (field.type === 'number') field.value = formatted(value * (['scale', 'opacity'].includes(field.name) ? 100 : 1));
+      else field.value = value;
+      field.disabled = reference.locked && ['x', 'y', 'scale'].includes(field.name);
+    }
   }
 
   function trialChange(state, bone, changes) {
@@ -188,8 +285,67 @@ export function createEditorRig(api) {
     return Math.hypot(point[0] - a[0] - dx * t, point[1] - a[1] - dy * t);
   }
 
-  function start(point, zoom) {
+  function start(point, zoom, _time, screenScale = [zoom, zoom]) {
+    if (fitting) {
+      if (!fitLandmarks[fitting.points.length]) return false;
+      const current = present(), original = api.project().assets[current.original.assetId];
+      const width = Math.min(current.canvas.width, original.width), height = Math.min(current.canvas.height, original.height);
+      if (point[0] < 0 || point[0] > width || point[1] < 0 || point[1] > height) {
+        api.status('原画の範囲内をクリックしてください。');
+        return false;
+      }
+      fitting.points.push(point);
+      refreshTemplateFit();
+      return false;
+    }
     const { tool } = rigState(present());
+    if (mode === 'bones') {
+      if (pendingPoints) {
+        pendingPoints.push(point);
+        if (pendingPoints.length === 2) {
+          pickedPoints = pendingPoints;
+          pendingPoints = null;
+          hiddenMidpoints.delete('custom');
+          el('joint-midpoint').value = 'custom';
+          api.status('指定した2点の中間を表示しました。');
+        } else api.status('中間位置の基準にする2点目をクリックしてください。');
+        api.refresh();
+        return false;
+      }
+      const operation = el('rest-tool').value;
+      if (operation === 'reference') {
+        const reference = present().rigReference, asset = api.project().assets[reference?.assetId];
+        if (!reference?.visible || reference.locked || !asset || point[0] < reference.x || point[1] < reference.y ||
+            point[0] > reference.x + asset.width * reference.scale || point[1] > reference.y + asset.height * reference.scale) return false;
+        draft = { origin: point, operation };
+      } else if (operation !== 'joint') {
+        if (!tool.lines.length) return false;
+        const points = [...restGeometry(present()).points.values()];
+        const xs = points.map(p => p[0]), ys = points.map(p => p[1]);
+        const pivot = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
+        draft = { origin: point, operation, zoom, pivot };
+      } else {
+        const joint = hitJoint(tool.joints, point, zoom);
+        if (!joint) return false;
+        select(joint.line.bone.id, joint.end);
+        if (joint.line.bone.locked) { api.status('このボーンはロックされています。'); return false; }
+        const geometry = restGeometry(present());
+        const middle = midpoint(geometry);
+        const opposite = oppositeJoint(geometry, joint.key);
+        const guides = { x: [], y: [] };
+        if (opposite) guides.y.push({ id: 'opposite', value: geometry.points.get(opposite)[1] });
+        if (middle) {
+          if (midpointSource() === 'auto') guides.point = middle;
+          else {
+            guides.x.push({ id: 'midpoint', value: middle[0] });
+            guides.y.push({ id: 'midpoint', value: middle[1] });
+          }
+        }
+        draft = { origin: point, operation, joint, screenScale, midpoint: middle, guides, snapped: {} };
+      }
+      api.refresh();
+      return true;
+    }
     const nearest = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) <= 9 / zoom;
     const current = tool.lines.find(line => line.bone.id === selected && !line.bone.locked);
     const hit = current && (nearest(point, current.end) || nearest(point, current.start)) ? current :
@@ -199,68 +355,141 @@ export function createEditorRig(api) {
     const fromStart = nearest(point, hit.start) &&
       Math.hypot(point[0] - hit.start[0], point[1] - hit.start[1]) <= Math.hypot(point[0] - hit.end[0], point[1] - hit.end[1]);
     if (mode === 'pose' && fromStart && hit.bone.parentId !== null) return false;
-    if (mode === 'bones' && !fromStart && !nearest(point, hit.end)) return false;
     draft = { origin: point, hit, fromStart };
     api.refresh();
     return true;
   }
 
-  function move(point) {
+  function hitJoint(joints, point, zoom) {
+    const active = jointKey(selected, selectedEnd);
+    return joints.map(joint => ({ joint, distance: Math.hypot(point[0] - joint.point[0], point[1] - joint.point[1]) * zoom }))
+      .filter(item => item.distance <= 12)
+      .sort((a, b) => {
+        if (Math.abs(a.distance - b.distance) > 0.25) return a.distance - b.distance;
+        const priority = joint => joint.key === active ? 0 : joint.line.bone.id === selected ? 1 : 2;
+        return priority(a.joint) - priority(b.joint) || a.distance - b.distance;
+      })[0]?.joint;
+  }
+
+  function hover(point, zoom) {
+    if (mode !== 'bones' || draft) return '';
+    if (pendingPoints || fitting) return point ? 'crosshair' : '';
+    const operation = el('rest-tool').value;
+    const hit = point && operation === 'joint' ? hitJoint(drawnJoints, point, zoom) : null;
+    const key = hit?.key ?? null;
+    if (key !== hovered) { hovered = key; api.draw(); }
+    if (!point) return '';
+    if (operation === 'scale') return 'ns-resize';
+    if (operation !== 'joint') return 'move';
+    return hit ? hit.line.bone.locked ? 'not-allowed' : 'grab' : '';
+  }
+
+  function move(point, _time, alt = false) {
     if (!draft) return;
     const state = ensure(structuredClone(present()));
     const { origin, hit, fromStart } = draft;
-    const bone = state.bones.find(item => item.id === hit.bone.id);
     const dx = point[0] - origin[0], dy = point[1] - origin[1];
-    if (mode === 'bones' && fromStart) {
-      const world = evaluateBones(orderBones(state.bones, true)), parent = world.get(bone.parentId);
-      [bone.x, bone.y] = localPoint(parent, hit.start[0] + dx, hit.start[1] + dy);
-    } else if (mode === 'bones') {
-      alterGeometry(state, bone, hit.start, [hit.end[0] + dx, hit.end[1] + dy]);
-    } else if (fromStart) {
-      const prev = state.trialPose.find(item => item.boneId === bone.id);
-      trialChange(state, bone, { dx: (prev?.dx ?? 0) + dx, dy: (prev?.dy ?? 0) + dy });
-    } else {
-      const angleAt = ([x, y]) => Math.atan2(y - hit.start[1], x - hit.start[0]);
-      const prev = state.trialPose.find(item => item.boneId === bone.id)?.rotationDeg ?? 0;
-      trialChange(state, bone, { rotationDeg: degrees(prev * Math.PI / 180 + angleAt(point) - angleAt(origin)) });
+    try {
+      if (mode === 'bones') {
+        if (draft.operation === 'reference') {
+          state.rigReference.x += dx;
+          state.rigReference.y += dy;
+          validateRigReference(state.rigReference, api.project().assets[state.rigReference.assetId]);
+          syncReference(state.rigReference);
+        } else if (draft.operation === 'joint') {
+          const { key, point: start } = draft.joint;
+          draft.lastPoint = point;
+          const snap = snapJointPoint([start[0] + dx, start[1] + dy], draft.guides, draft.screenScale, draft.snapped,
+            el('joint-snap').checked && !alt);
+          moveRestJoints(state, [[key, snap.point]], { link: el('joint-link').value });
+          draft.snapped = snap.active;
+        } else if (draft.operation === 'move') {
+          transformRestSkeleton(state, draft.pivot, 1, [dx, dy]);
+        } else {
+          const factor = Math.exp(Math.max(-4, Math.min(4, -dy * draft.zoom / 180)));
+          transformRestSkeleton(state, draft.pivot, factor, [0, 0]);
+        }
+      } else {
+        const bone = state.bones.find(item => item.id === hit.bone.id);
+        const prev = state.trialPose.find(item => item.boneId === bone.id);
+        if (fromStart) trialChange(state, bone, { dx: (prev?.dx ?? 0) + dx, dy: (prev?.dy ?? 0) + dy });
+        else {
+          const angleAt = ([x, y]) => Math.atan2(y - hit.start[1], x - hit.start[0]);
+          trialChange(state, bone, { rotationDeg: degrees((prev?.rotationDeg ?? 0) * Math.PI / 180 + angleAt(point) - angleAt(origin)) });
+        }
+      }
+      validateRigState(state);
+      draft.state = state;
+      if (mode === 'bones') syncGeometry(state);
+      api.draw();
+    } catch (error) {
+      draft.state = null;
+      if (draft.operation === 'joint') draft.snapped = {};
+      if (mode === 'bones') syncGeometry(present());
+      if (draft.operation === 'reference') syncReference(present().rigReference);
+      api.status(error.message);
+      api.draw();
     }
-    try { validateRigState(state); draft.state = state; api.draw(); }
-    catch (error) { draft.state = null; api.status(error.message); api.draw(); }
+  }
+
+  function snapModifier(alt) {
+    if (draft?.operation === 'joint' && draft.lastPoint) move(draft.lastPoint, undefined, alt);
+  }
+
+  function cancelPointPick() {
+    if (!pendingPoints) return false;
+    pendingPoints = null;
+    api.status('中間位置の指定を取り消しました。');
+    api.refresh();
+    return true;
   }
 
   function end(commit) {
-    const state = draft?.state;
+    const state = draft?.state, operation = draft?.operation;
     draft = null;
-    if (commit && state) edit(target => { target.bones = state.bones; target.trialPose = state.trialPose; });
+    if (commit && state && operation === 'reference') api.update(target => { target.rigReference = state.rigReference; });
+    else if (commit && state) edit(target => {
+      target.bones = state.bones;
+      target.trialPose = state.trialPose;
+      if (state.jointLinks !== undefined) target.jointLinks = state.jointLinks;
+      if (state.symmetryAxis !== undefined) target.symmetryAxis = state.symmetryAxis;
+    });
     else api.refresh();
   }
 
   function mirrorTarget(bone, bones) {
-    if (!bone.roleId?.match(/\.(left|right)$/)) return null;
-    const role = bone.roleId.replace(/(left|right)$/, side => side === 'left' ? 'right' : 'left');
-    return bones.find(item => item.roleId === role && !item.locked);
+    const geometry = restGeometry(present());
+    const key = oppositeJoint(geometry, jointKey(bone.id, 'end'));
+    return key && bones.find(item => jointKey(item.id, 'end') === key && !item.locked);
   }
 
   boneFields.onsubmit = poseFields.onsubmit = event => event.preventDefault();
   boneFields.onchange = event => edit(state => {
     const bone = state.bones.find(item => item.id === selected), field = event.target;
     if (!bone || mode !== 'bones' || (bone.locked && !['visible', 'locked'].includes(field.name))) return;
-    if (field.name === 'parentId') { reparentBone(state, bone.id, field.value || null); return; }
+    if (field.name === 'parentId') {
+      state.jointLinks ??= restGeometry(state).links;
+      reparentBone(state, bone.id, field.value || null);
+      return;
+    }
     if (field.name === 'roleId') { if (field.value.trim()) bone.roleId = field.value.trim(); else delete bone.roleId; return; }
+    if (field.id === 'joint-end') return;
     if (field.type !== 'number') { bone[field.name] = field.type === 'checkbox' ? field.checked : field.value.trim(); return; }
     const n = field.valueAsNumber;
     if (!Number.isFinite(n)) throw new Error('有限の数値を入力してください。');
-    if (field.name === 'length' || field.name === 'rotationDeg') { bone[field.name] = n; return; }
-    const world = evaluateBones(orderBones(state.bones, true)), start = world.get(bone.id);
-    const xy = [start.x, start.y], endPoint = mapPoint(start, bone.length, 0);
-    const axis = field.name.endsWith('X') ? 0 : 1;
-    if (field.name.startsWith('start')) {
-      xy[axis] = n;
-      [bone.x, bone.y] = localPoint(world.get(bone.parentId), ...xy);
+    const geometry = restGeometry(state);
+    let endpoint = field.name.startsWith('start') ? 'start' : 'end';
+    let point = [...geometry.points.get(jointKey(bone.id, endpoint))];
+    if (field.name === 'length' || field.name === 'rotationDeg') {
+      if (field.name === 'length' && n <= 0) throw new Error('ボーンの長さは正の値を指定してください。');
+      const start = geometry.world.get(bone.id), parent = geometry.world.get(bone.parentId);
+      const angle = field.name === 'rotationDeg' ? parent.angle + n % 360 * Math.PI / 180 : start.angle;
+      point = mapPoint({ ...start, angle }, field.name === 'length' ? n : bone.length, 0);
     } else {
-      endPoint[axis] = n;
-      alterGeometry(state, bone, xy, endPoint);
+      point[field.name.endsWith('X') ? 0 : 1] = n;
     }
+    selectedEnd = endpoint;
+    moveRestJoints(state, [[jointKey(bone.id, endpoint), point]], { geometry, link: el('joint-link').value });
   });
   poseFields.onchange = event => edit(state => {
     const bone = state.bones.find(item => item.id === selected), field = event.target;
@@ -271,14 +500,63 @@ export function createEditorRig(api) {
   el('human-template').onclick = () => edit(state => {
     if (mode !== 'bones' || state.bones.length) return;
     state.bones = humanTemplate(state.canvas);
+    state.jointLinks = humanTemplateLinks(state.bones);
     selected = state.bones[0].id;
   });
+  function refreshTemplateFit() {
+    fitting.preview = null;
+    fitting.error = '';
+    if (fitting.points.length >= fitLandmarks.filter(landmark => landmark.required).length) {
+      const points = Object.fromEntries(fitLandmarks.map(({ key }, index) => [key, fitting.points[index]]));
+      try { fitting.preview = fitHumanTemplate(present().canvas, points); }
+      catch (error) { fitting.error = error.message; }
+    }
+    api.refresh();
+  }
+  function cancelTemplateFit() {
+    if (!fitting) return false;
+    fitting = null;
+    api.status('原画への骨格合わせを取り消しました。');
+    api.refresh();
+    return true;
+  }
+  el('fit-human-template').onclick = () => {
+    pendingPoints = null;
+    fitting = { points: [], preview: null, error: '' };
+    api.refresh();
+  };
+  el('fit-human-back').onclick = () => {
+    fitting.points.pop();
+    refreshTemplateFit();
+  };
+  el('fit-human-skip').onclick = () => {
+    fitting.points.push(null);
+    refreshTemplateFit();
+  };
+  el('fit-human-apply').onclick = () => {
+    const fitted = fitting.preview;
+    fitting = null;
+    edit(state => {
+      Object.assign(state, fitted);
+      selected = state.bones[0].id;
+      selectedEnd = 'start';
+    });
+    api.status('原画に合わせた骨格を配置しました。');
+  };
+  el('fit-human-cancel').onclick = cancelTemplateFit;
   el('add-bone').onclick = () => edit(state => {
     if (mode !== 'bones') return;
     const parent = state.bones.find(item => item.id === selected);
     const pose = parent && evaluateBones(orderBones(state.bones, true)).get(parent.id);
     const start = pose && mapPoint(pose, parent.length, 0);
     const bone = makeBone(state.canvas, { start, parent: pose ?? identity, parentId: parent?.id ?? null });
+    state.jointLinks ??= restGeometry(state).links;
+    if (parent) {
+      const end = jointKey(parent.id, 'end'), from = jointKey(bone.id, 'start');
+      const group = state.jointLinks.find(group => group.includes(end));
+      if (group) group.push(from);
+      else state.jointLinks.push([end, from]);
+    }
     state.bones.push(bone);
     selected = bone.id;
   });
@@ -289,15 +567,76 @@ export function createEditorRig(api) {
     const children = state.bones.filter(item => item.parentId === bone.id).length;
     const parts = state.parts.filter(part => part.boneId === bone.id).length;
     if ((children || parts) && !window.confirm('子ボーン ' + children + '本を付け替え、パーツ ' + parts + '枚の割り当てを解除します。削除しますか？')) return;
-    edit(next => removeBone(next, bone.id));
+    edit(next => {
+      next.jointLinks ??= restGeometry(next).links;
+      removeBone(next, bone.id);
+    });
   };
   el('mirror-bone').onclick = () => edit(state => {
     const bone = selectedBone(), target = mirrorTarget(bone, state.bones);
     if (!target) return;
-    const world = evaluateBones(orderBones(state.bones, true)), pose = world.get(bone.id);
-    const mirror = ([x, y]) => [state.canvas.width - x, y];
-    alterGeometry(state, target, mirror([pose.x, pose.y]), mirror(mapPoint(pose, bone.length, 0)));
+    const geometry = restGeometry(state), axis = state.symmetryAxis ?? state.canvas.width / 2;
+    const targets = ['start', 'end'].filter(end => oppositeJoint(geometry, jointKey(bone.id, end))).map(end => {
+      const [x, y] = geometry.points.get(jointKey(bone.id, end));
+      return [jointKey(target.id, end), [2 * axis - x, y]];
+    });
+    moveRestJoints(state, targets, { geometry });
   });
+  el('joint-end').onchange = event => select(selected, event.target.value);
+  el('rest-tool').onchange = el('joint-link').onchange = () => { hovered = null; api.refresh(); };
+  for (const [id, action] of [['copy-joint-height', 'copy'], ['average-joint-height', 'pair'], ['average-all-heights', 'all']]) {
+    el(id).onclick = () => edit(state => alignRestJointHeights(state, action, jointKey(selected, selectedEnd)));
+  }
+  el('symmetry-axis').onchange = event => edit(state => { state.symmetryAxis = event.target.valueAsNumber; });
+  el('show-symmetry-axis').onchange = api.draw;
+  el('joint-midpoint').onchange = () => { pendingPoints = null; api.refresh(); };
+  el('toggle-midpoint').onclick = () => {
+    const source = effectiveMidpointSource(restGeometry(present()));
+    if (!source) return;
+    if (!hiddenMidpoints.delete(source)) hiddenMidpoints.add(source);
+    api.refresh();
+  };
+  el('pick-midpoint').onclick = () => {
+    if (cancelPointPick()) return;
+    pendingPoints = [];
+    api.status('中間位置の基準にする1点目をクリックしてください。');
+    api.refresh();
+  };
+  el('use-midpoint-axis').onclick = () => edit(state => {
+    const point = midpoint(restGeometry(state));
+    if (!point || !['shoulders', 'hips', 'custom'].includes(midpointSource())) return;
+    state.symmetryAxis = point[0];
+    el('show-symmetry-axis').checked = true;
+  });
+  referenceFields.onsubmit = event => event.preventDefault();
+  referenceFields.onchange = ({ target: field }) => {
+    const reference = present().rigReference;
+    if (!reference || pending() || api.busy() || (reference.locked && ['x', 'y', 'scale'].includes(field.name))) return;
+    const value = field.type === 'checkbox' ? field.checked : field.type === 'number' ?
+      field.valueAsNumber / (['scale', 'opacity'].includes(field.name) ? 100 : 1) : field.value;
+    const next = { ...reference, [field.name]: value };
+    try {
+      validateRigReference(next, api.project().assets[next.assetId]);
+      api.update(state => { state.rigReference = next; });
+    } catch (error) { api.status(error.message); api.refresh(); }
+  };
+  el('remove-rig-reference').onclick = () => {
+    if (!pending() && !api.busy()) api.update(state => { delete state.rigReference; });
+  };
+  function key(event) {
+    const direction = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[event.key];
+    if (!direction || mode !== 'bones' || el('rest-tool').value !== 'joint' || !selected ||
+        event.ctrlKey || event.metaKey || event.altKey) return false;
+    const target = jointKey(selected, selectedEnd);
+    const distance = event.shiftKey ? 10 : 1;
+    edit(state => {
+      const geometry = restGeometry(state);
+      const point = geometry.points.get(target);
+      if (point) moveRestJoints(state, [[target, point.map((value, i) => value + distance * direction[i])]],
+        { geometry, link: el('joint-link').value });
+    });
+    return true;
+  }
   el('show-bones').onchange = event => edit(state => { state.showBones = event.target.checked; });
   el('bone-opacity').onchange = event => edit(state => { state.boneOpacity = event.target.valueAsNumber / 100; });
   el('reset-bone-pose').onclick = () => edit(state => {
@@ -316,6 +655,26 @@ export function createEditorRig(api) {
   }
   el('bind-parts').onclick = () => { if (selected) assign(selected); };
   el('unbind-parts').onclick = () => assign(null);
-  return { active, pending, refresh, exit, rigState, showPart, start, move, end,
-    reset() { mode = selected = draft = null; checked.clear(); cachedBones = cachedGraph = cachedRest = undefined; } };
+  return { active, pending, fittingTemplate, cancelTemplateFit, refresh, exit, rigState, showPart, start, move, end, hover, key, snapModifier, cancelPointPick,
+    showNewSkeleton(id) {
+      mode = 'bones';
+      selected = id;
+      selectedEnd = 'start';
+      if (midpointSource() === 'auto') el('joint-midpoint').value = 'off';
+    },
+    reset() {
+      mode = selected = draft = fitting = null;
+      selectedEnd = 'start';
+      hovered = null;
+      el('rest-tool').value = 'joint';
+      el('joint-link').value = 'off';
+      el('joint-snap').checked = true;
+      el('show-symmetry-axis').checked = false;
+      el('joint-midpoint').value = 'auto';
+      hiddenMidpoints.clear();
+      pickedPoints = [];
+      pendingPoints = null;
+      checked.clear();
+      cachedBones = cachedGraph = cachedRest = undefined;
+    } };
 }

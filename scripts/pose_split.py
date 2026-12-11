@@ -69,8 +69,8 @@ def preprocess(bgr_img, target_w=288, target_h=384):
     return norm.transpose(2, 0, 1)[None].astype(np.float32), pad_top
 
 
-def detect_joints(bgr_img, session):
-    """Return dict {name: (x, y, conf)} in 1280x1280 image coords."""
+def detect_joints(bgr_img, session, keypoints=None):
+    """Return body joints, or named model indexes, in the pose coordinate scale."""
     input_, pad_top = preprocess(bgr_img)
     out = session.run(None, {"input": input_})
     simcc_x, simcc_y = out[0], out[1]
@@ -83,7 +83,8 @@ def detect_joints(bgr_img, session):
     my = y_norm * 384.0
     x = mx / 288.0 * IMG_W
     y = (my - pad_top) / 288.0 * IMG_W
-    return {name: (float(x[i]), float(y[i]), float(conf[i])) for i, name in enumerate(BODY_NAMES)}
+    indexes = enumerate(BODY_NAMES) if keypoints is None else keypoints.items()
+    return {name: (float(x[i]), float(y[i]), float(conf[i])) for i, name in indexes if i < len(x)}
 
 
 def point_segment(p, a, b):

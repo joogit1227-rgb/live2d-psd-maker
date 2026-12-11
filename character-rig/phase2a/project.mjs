@@ -107,6 +107,7 @@ function usedAssets(project) {
   const ids = new Set();
   for (const state of [...project.past, project.present, ...project.future]) {
     if (state.original) ids.add(state.original.assetId);
+    if (state.rigReference) ids.add(state.rigReference.assetId);
     for (const part of state.parts) ids.add(part.assetId);
   }
   return ids;
@@ -119,8 +120,9 @@ export function editProject(project, edit, additions = [], maskAdditions = {}) {
   const next = { ...project, present, past: [...project.past, project.present].slice(-historyLimit), future: [] };
   const assets = { ...project.assets, ...Object.fromEntries(additions.map(asset => [asset.id, asset])) };
   next.assets = Object.fromEntries([...usedAssets(next)].map(id => [id, assets[id]]));
-  if (project.version >= 2 || maskAdditions.masks || present.bones !== undefined) {
-    next.version = project.version === 3 || present.bones !== undefined ? 3 : 2;
+  const rigVersion = present.bones !== undefined || present.rigReference !== undefined;
+  if (project.version >= 2 || maskAdditions.masks || rigVersion) {
+    next.version = project.version === 3 || rigVersion ? 3 : 2;
     const masks = { ...project.masks };
     for (const [id, mask] of Object.entries(maskAdditions.masks ?? {})) {
       const { width, height } = assets[mask.assetId];
@@ -177,6 +179,17 @@ function indexIds(list) {
   return ids;
 }
 
+export function validateRigReference(reference, asset) {
+  if (!reference || asset?.mime !== 'image/png' || reference.assetId !== asset.id ||
+      ![reference.x, reference.y, reference.scale, reference.opacity].every(finite) ||
+      !opacity(reference.opacity) || reference.scale <= 0 || reference.scale > 10000 ||
+      !Number.isFinite(Math.abs(reference.x) + Math.abs(reference.y) + Math.max(asset.width, asset.height) * reference.scale) ||
+      typeof reference.visible !== 'boolean' || typeof reference.locked !== 'boolean' ||
+      !['normal', 'screen'].includes(reference.blend)) {
+    throw new Error('骨格参照画像の設定が不正です。PNGと正の倍率を指定してください。');
+  }
+}
+
 function verifyState(state, assets, masks, lineage, version) {
   if (!state?.canvas || !dimensions(state.canvas)) throw new Error('キャンバスの寸法が不正です。');
   const groups = indexIds(state.groups);
@@ -184,7 +197,8 @@ function verifyState(state, assets, masks, lineage, version) {
   if (state.bones !== undefined) {
     if (version !== 3) throw new Error('骨格にはプロジェクト形式v3が必要です。');
     validateRigState(state);
-  } else if (state.trialPose !== undefined || state.parts.some(part => part.boneId != null)) {
+  } else if (state.trialPose !== undefined || state.jointLinks !== undefined || state.symmetryAxis !== undefined ||
+      state.parts.some(part => part.boneId != null)) {
     throw new Error('骨格の参照がありません。');
   }
   if (state.groups.some(group => typeof group.name !== 'string' || !group.name.trim())) {
@@ -194,6 +208,11 @@ function verifyState(state, assets, masks, lineage, version) {
   if (original !== null && (!original || !Object.hasOwn(assets, original.assetId) ||
       !['front', 'back'].includes(original.layer) || typeof original.visible !== 'boolean' || !opacity(original.opacity))) {
     throw new Error('原画の参照または表示設定が不正です。');
+  }
+  if (state.rigReference !== undefined) {
+    if (version !== 3) throw new Error('骨格参照画像にはプロジェクト形式v3が必要です。');
+    validateRigReference(state.rigReference, Object.hasOwn(assets, state.rigReference?.assetId) ?
+      assets[state.rigReference.assetId] : undefined);
   }
   const closed = new Set();
   let previous = null;

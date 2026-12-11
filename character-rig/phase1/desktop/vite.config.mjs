@@ -1,6 +1,8 @@
 import { fileURLToPath } from 'node:url';
+import { localPoseEndpoint } from '../../phase4/poseEndpoint.mjs';
 
 export default {
+  plugins: [localPoseEndpoint()],
   build: {
     rolldownOptions: {
       input: {

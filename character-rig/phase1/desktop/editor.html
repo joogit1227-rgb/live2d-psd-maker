@@ -27,6 +27,7 @@
     <aside class="layers" aria-label="レイヤー">
       <h2>レイヤー</h2>
       <div class="actions"><button id="import-original">原画を開く</button><button id="import-parts">パーツを追加</button></div>
+      <label class="toggle"><input id="auto-rig-original" type="checkbox" checked> 原画を開いたら骨格を自動配置</label>
       <div class="actions"><button id="group">グループを追加</button><button id="delete">削除</button></div>
       <div class="actions"><button id="up">前へ</button><button id="down">後ろへ</button></div>
       <div id="layers"></div>
@@ -35,7 +36,19 @@
         <div class="actions">
           <button id="human-template">人型テンプレート</button><button id="add-bone">ボーンを追加</button>
           <button id="remove-bone">ボーンを削除</button>
+          <button id="fit-human-template" type="button">原画に骨格を合わせる</button>
+          <button id="auto-fit-human" type="button">骨格を自動配置</button>
         </div>
+        <fieldset id="fit-human-controls" hidden>
+          <legend>原画に骨格を合わせる</legend>
+          <p id="fit-human-instruction" aria-live="polite"></p>
+          <div class="actions">
+            <button id="fit-human-back" type="button">1つ戻る</button>
+            <button id="fit-human-skip" type="button">この点を飛ばす</button>
+            <button id="fit-human-apply" type="button">この骨格を使う</button>
+            <button id="fit-human-cancel" type="button">キャンセル</button>
+          </div>
+        </fieldset>
         <div id="bone-tree" aria-label="ボーン階層"></div>
       </section>
     </aside>
@@ -43,12 +56,64 @@
     <aside class="properties" aria-label="プロパティ">
       <section id="rig-tools" hidden>
         <h2 id="rig-mode-title">ボーン編集</h2>
+        <fieldset id="rest-controls" hidden>
+          <legend>骨格の調整</legend>
+          <label>ドラッグする対象 <select id="rest-tool">
+            <option value="joint">関節</option><option value="move">骨格全体を移動</option>
+            <option value="scale">骨格全体を拡大・縮小</option>
+            <option value="reference" disabled>参照画像を移動</option>
+          </select></label>
+          <p id="rest-tool-help"></p>
+          <label>左右の関節の連動 <select id="joint-link">
+            <option value="off">OFF（個別に調整）</option>
+            <option value="y">Y座標のみ連動（高さを揃える）</option>
+            <option value="xy">X・Y座標連動（左右対称）</option>
+          </select></label>
+          <label>左右の中心 X <input id="symmetry-axis" type="number" step="any"></label>
+          <label class="toggle"><input id="show-symmetry-axis" type="checkbox"> 左右の中心軸を表示</label>
+          <div class="actions">
+            <button id="copy-joint-height" type="button">選択した高さを反対側に反映</button>
+            <button id="average-joint-height" type="button">選択した左右の高さを平均化</button>
+            <button id="average-all-heights" type="button">すべての左右の高さを平均化</button>
+          </div>
+          <label class="toggle"><input id="joint-snap" type="checkbox" checked> 関節をガイドに吸着（Altで一時解除）</label>
+          <label>中間位置の基準 <select id="joint-midpoint">
+            <option value="auto">自動（左右の肘・膝の計算上の目安）</option>
+            <option value="off">表示しない</option>
+            <option value="right-arm">右肩と右手首</option><option value="left-arm">左肩と左手首</option>
+            <option value="right-leg">右股関節と右足首</option><option value="left-leg">左股関節と左足首</option>
+            <option value="shoulders">左右の肩</option><option value="hips">左右の股関節</option>
+            <option value="custom">キャンバス上で指定した2点</option>
+          </select></label>
+          <div class="actions">
+            <button id="toggle-midpoint" type="button" hidden>この中間点を隠す</button>
+            <button id="pick-midpoint" type="button">キャンバス上の2点を指定</button>
+            <button id="use-midpoint-axis" type="button">中間位置を中心軸に設定</button>
+          </div>
+        </fieldset>
         <label class="toggle"><input id="show-bones" type="checkbox" checked> 骨格を表示</label>
         <label>骨格の濃さ（％） <input id="bone-opacity" type="number" min="0" max="100" value="85"></label>
+        <fieldset id="rig-reference-tools" hidden>
+          <legend>骨格参照画像</legend>
+          <button id="import-rig-reference">参照PNGを開く</button>
+          <form id="rig-reference-fields" hidden>
+            <label class="toggle"><input name="visible" type="checkbox"> 参照画像を表示</label>
+            <label>参照画像の濃さ（％） <input name="opacity" type="number" step="any" min="0" max="100"></label>
+            <label>重ね方 <select name="blend"><option value="normal">通常</option><option value="screen">黒を目立たせない（スクリーン）</option></select></label>
+            <div class="grid">
+              <label>位置 X <input name="x" type="number" step="any"></label>
+              <label>位置 Y <input name="y" type="number" step="any"></label>
+              <label>倍率（％） <input name="scale" type="number" step="any" min="0"></label>
+            </div>
+            <label class="toggle"><input name="locked" type="checkbox"> 位置と大きさをロック</label>
+            <button id="remove-rig-reference" type="button">参照画像を外す</button>
+          </form>
+        </fieldset>
         <form id="bone-fields" hidden>
           <label>ボーン名 <input name="name"></label>
           <label>役割ID（任意） <input name="roleId"></label>
           <label>親ボーン <select name="parentId"></select></label>
+          <label>選択する関節 <select id="joint-end"><option value="start">始点</option><option value="end">終点</option></select></label>
           <div class="grid">
             <label>始点 X <input name="startX" type="number" step="any"></label>
             <label>始点 Y <input name="startY" type="number" step="any"></label>
@@ -158,6 +223,7 @@
     <button id="fit">全体表示</button><button id="actual">100％</button><output id="zoom"></output>
   </footer>
   <input type="file" id="original-file" accept="image/png,image/webp" hidden>
+  <input type="file" id="rig-reference-file" accept="image/png,.png" hidden>
   <input type="file" id="parts-file" accept="image/png,image/webp" multiple hidden>
   <input type="file" id="project-file" accept=".rigproject,application/json" hidden>
   <dialog id="unsaved">

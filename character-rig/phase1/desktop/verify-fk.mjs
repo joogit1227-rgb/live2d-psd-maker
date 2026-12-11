@@ -3,8 +3,9 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { createServer } from 'vite';
-import { encodePngRgba } from '../../../src/psd.mjs';
+import { encodePngRgba, readPngRgba } from '../../../src/psd.mjs';
 import { readRuntime } from '../../phase2a/stage-runtime.mjs';
+import { jointKey, restGeometry } from '../../phase4/rig.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const evidence = new URL('../../../.still2rig-psd/phase4-qa/', import.meta.url);
@@ -23,7 +24,7 @@ function image(size, shade = 155) {
   return encodePngRgba({ width: size, height: size, data });
 }
 
-async function setup() {
+async function setup({ automatic = false } = {}) {
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
   await page.addInitScript(() => {
     window.showSaveFilePicker = async () => (await navigator.storage.getDirectory()).getFileHandle('fk.rigproject', { create: true });
@@ -31,6 +32,7 @@ async function setup() {
   });
   await page.goto('http://127.0.0.1:' + server.httpServer.address().port + '/editor.html?measure');
   await page.locator('canvas').waitFor();
+  if (!automatic) await page.locator('#auto-rig-original').uncheck();
   return page;
 }
 
@@ -407,6 +409,536 @@ async function verifyShoulderWidths() {
   return results;
 }
 
+async function verifyJointEditing(page) {
+  const click = id => page.locator('#' + id).click();
+  const choose = name => page.locator('#bone-tree').getByRole('button', { name, exact: true }).click();
+  const field = key => page.locator('#bone-fields [name="' + key + '"]');
+  const point = async end => Promise.all(['X', 'Y'].map(async axis => Number(await field(end + axis).inputValue())));
+  const near = (a, b, tolerance = 0.025) => assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1]) <= tolerance,
+    JSON.stringify({ actual: a, expected: b }));
+  await page.locator('#original-file').setInputFiles({ name: '関節確認.png', mimeType: 'image/png', buffer: image(384) });
+  await page.waitForFunction(() => document.querySelector('#status').textContent.includes('原画を読み込みました'));
+  await page.locator('[data-rig-mode="bones"]').click();
+  await click('human-template');
+  await click('actual');
+  await page.locator('#joint-snap').uncheck();
+  const box = await page.locator('canvas').boundingBox();
+  const center = [box.x + box.width / 2, box.y + box.height / 2];
+  const toScreen = ([x, y], zoom = 1, pan = [0, 0]) => [center[0] + (x - 192) * zoom + pan[0],
+    center[1] + (y - 192) * zoom + pan[1]];
+  async function drag(from, delta, during) {
+    await page.mouse.move(...from);
+    await page.mouse.down();
+    await page.mouse.move(from[0] + delta[0], from[1] + delta[1], { steps: 5 });
+    if (during) await during();
+    await page.mouse.up();
+  }
+  await choose('右上腕');
+  const shoulder = await point('start');
+  const armLength = Number(await field('length').inputValue());
+  await page.locator('#rest-tool').selectOption('move');
+  await drag(center, [20, -15]);
+  near(await point('start'), [shoulder[0] + 20, shoulder[1] - 15]);
+  await click('undo');
+  await page.locator('#rest-tool').selectOption('scale');
+  await drag(center, [0, -36]);
+  assert.ok(Math.abs(Number(await field('length').inputValue()) - armLength * Math.exp(0.2)) < 0.025);
+  await click('undo');
+  await page.locator('#rest-tool').selectOption('joint');
+
+  for (const [name, linked] of [['右上腕', '右肩'], ['右前腕', '右上腕'], ['右手', '右前腕'],
+    ['右太もも', null], ['右すね', '右太もも'], ['右足先', '右すね']]) {
+    await choose(name);
+    const initial = await point('start'), end = await point('end');
+    const from = toScreen(initial);
+    await page.mouse.move(...from);
+    assert.equal(await page.locator('canvas').evaluate(canvas => canvas.style.cursor), 'grab');
+    await drag([from[0] + 3, from[1]], [7, -4], async () => {
+      near(await point('start'), [initial[0] + 7, initial[1] - 4], 0.04);
+      near(await point('end'), end, 0.04);
+    });
+    if (linked) {
+      await choose(linked);
+      near(await point('end'), [initial[0] + 7, initial[1] - 4], 0.04);
+    }
+  }
+
+  const deltaY = -320, zoom = Math.exp(-deltaY * 0.0015), pan = [22, -14];
+  await page.mouse.move(...center);
+  await page.mouse.wheel(0, deltaY);
+  await page.waitForFunction(() => Number.parseInt(document.querySelector('#zoom').value) > 150);
+  await page.keyboard.down('Space');
+  await drag(center, pan);
+  await page.keyboard.up('Space');
+  await choose('右すね');
+  const knee = await point('start'), ankle = await point('end');
+  await page.locator('#joint-link').selectOption('xy');
+  await drag(toScreen(knee, zoom, pan), [8, 5]);
+  const newKnee = await point('start');
+  near(newKnee, [knee[0] + 8 / zoom, knee[1] + 5 / zoom], 0.25);
+  near(await point('end'), ankle);
+  await choose('左すね');
+  near(await point('start'), [384 - newKnee[0], newKnee[1]]);
+  await click('undo');
+  await choose('右すね');
+  near(await point('start'), knee);
+  await click('redo');
+  near(await point('start'), newKnee);
+  const start = toScreen(newKnee, zoom, pan);
+  await page.mouse.move(...start);
+  await page.mouse.down();
+  await page.mouse.move(start[0] + 12, start[1]);
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  near(await point('start'), newKnee);
+  await click('save');
+  await page.waitForFunction(() => document.querySelector('#status').textContent.includes('保存しました'));
+  await click('open');
+  await page.waitForFunction(() => document.querySelector('#status').textContent.includes('プロジェクトを開きました'));
+  await page.locator('[data-rig-mode="bones"]').click();
+  await choose('右すね');
+  near(await point('start'), newKnee);
+  await page.locator('canvas').click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press('Shift+ArrowRight');
+  near(await point('start'), [newKnee[0] + 10, newKnee[1]]);
+  await page.keyboard.press('ArrowUp');
+  near(await point('start'), [newKnee[0] + 10, newKnee[1] - 1]);
+  await click('undo');
+  await click('undo');
+  near(await point('start'), newKnee);
+  async function set(name, value) {
+    await field(name).fill(String(value));
+    await field(name).blur();
+  }
+  await page.locator('#joint-link').selectOption('off');
+  await set('startX', 143.25);
+  await set('startY', 247.25);
+  await choose('左すね');
+  await set('startX', 220.5);
+  await set('startY', 262.75);
+  await choose('右すね');
+  await page.screenshot({ path: out('joint-height-guide.png') });
+  await click('average-joint-height');
+  near(await point('start'), [143.25, 255]);
+  await choose('左すね');
+  near(await point('start'), [220.5, 255]);
+  await click('undo');
+  await choose('右すね');
+  await click('copy-joint-height');
+  await choose('左すね');
+  near(await point('start'), [220.5, 247.25]);
+  await click('undo');
+  await click('average-all-heights');
+  near(await point('start'), [220.5, 255]);
+  await click('undo');
+  near(await point('start'), [220.5, 262.75]);
+  await page.locator('#joint-link').selectOption('y');
+  await choose('右すね');
+  await set('startY', 250.375);
+  near(await point('start'), [143.25, 250.375]);
+  await choose('左すね');
+  near(await point('start'), [220.5, 250.375]);
+  return { joints: 6, zoom, pan, mirror: true, heightOnly: true, copyAndAverage: true, undoRedo: true, cancel: true, reopened: true };
+}
+
+async function verifyRigReference(page) {
+  const click = id => page.locator('#' + id).click();
+  const status = text => page.waitForFunction(text => document.querySelector('#status').textContent.includes(text), text);
+  const field = name => page.locator('#rig-reference-fields [name="' + name + '"]');
+  const file = (name, buffer) => ({ name, mimeType: 'image/png', buffer });
+  await page.locator('#original-file').setInputFiles(file('原画.png', image(384)));
+  await status('原画を読み込みました');
+  await page.locator('#parts-file').setInputFiles(file('パーツ.png', image(128)));
+  await status('枚のパーツを取り込みました');
+  await page.locator('[data-rig-mode="bones"]').click();
+  await click('human-template');
+  await click('actual');
+  const box = await page.locator('canvas').boundingBox();
+  const left = box.x + (box.width - 384) / 2, top = box.y + (box.height - 384) / 2;
+  async function pixel(name, x, y) {
+    const path = out('reference-' + name + '.png');
+    await page.screenshot({ path, scale: 'css' });
+    const { width, data } = readPngRgba(path);
+    const index = 4 * (Math.floor(top + y) * width + Math.floor(left + x));
+    return [...data.subarray(index, index + 3)];
+  }
+  const samples = [[40, 136], [100, 136]];
+  const baseline = [];
+  for (const [i, [x, y]] of samples.entries()) baseline.push(await pixel('base-' + i, x, y));
+  const texture = new Uint8Array(192 * 96 * 4);
+  for (let i = 0; i < texture.length; i += 4) {
+    const x = i / 4 % 192;
+    texture.set(x >= 46 && x <= 53 ? [255, 36, 40, 255] : [0, 0, 0, 255], i);
+  }
+  const reference = encodePngRgba({ width: 192, height: 96, data: texture });
+  await page.locator('#rig-reference-file').setInputFiles(file('黒背景の骨格.png', reference));
+  await status('骨格参照画像を読み込みました');
+  assert.equal(Number(await field('scale').inputValue()), 200);
+  assert.equal(Number(await field('y').inputValue()), 96);
+  const normal = await pixel('normal', ...samples[0]);
+  assert.ok(normal.some((value, i) => value < baseline[0][i] - 20));
+  await field('blend').selectOption('screen');
+  const black = await pixel('screen-background', ...samples[0]);
+  const red = await pixel('screen-marker', ...samples[1]);
+  assert.ok(black.every((value, i) => Math.abs(value - baseline[0][i]) <= 2), JSON.stringify({ black, baseline: baseline[0] }));
+  assert.ok(red[0] > baseline[1][0] + 10, JSON.stringify({ red, baseline: baseline[1] }));
+  await page.locator('#rest-tool').selectOption('reference');
+  await page.mouse.move(left + 64, top + 140);
+  await page.mouse.down();
+  await page.mouse.move(left + 76, top + 149, { steps: 4 });
+  await page.mouse.up();
+  assert.equal(Number(await field('x').inputValue()), 12);
+  assert.equal(Number(await field('y').inputValue()), 105);
+  await field('visible').uncheck();
+  assert.ok((await pixel('hidden', ...samples[0])).every((value, i) => Math.abs(value - baseline[0][i]) <= 2));
+  await field('visible').check();
+  await field('opacity').fill('42');
+  await field('opacity').blur();
+  await field('locked').check();
+  assert.ok(await field('scale').isDisabled());
+  await click('save');
+  await status('保存しました');
+  await click('open');
+  await status('プロジェクトを開きました');
+  await page.locator('[data-rig-mode="bones"]').click();
+  assert.equal(await field('blend').inputValue(), 'screen');
+  assert.equal(Number(await field('x').inputValue()), 12);
+  assert.equal(Number(await field('opacity').inputValue()), 42);
+  assert.ok(await field('locked').isChecked());
+  const download = page.waitForEvent('download');
+  await click('export');
+  await (await download).saveAs(out('reference-omission.rigpreview'));
+  const runtime = await readRuntime(out('reference-omission.rigpreview'));
+  assert.equal(runtime.images.size, 1);
+  assert.equal(runtime.character.parts.length, 1);
+  assert.equal(Object.hasOwn(runtime.character, 'rigReference'), false);
+  await click('remove-rig-reference');
+  assert.equal(await page.locator('#rig-reference-fields').isVisible(), false);
+  await click('undo');
+  assert.equal(await page.locator('#rig-reference-fields').isVisible(), true);
+  return { normal, screenBackground: black, screenMarker: red, locked: true, reopened: true, exportedImages: runtime.images.size };
+}
+
+async function verifyJointSnapping(page) {
+  const click = id => page.locator('#' + id).click();
+  const choose = name => page.locator('#bone-tree').getByRole('button', { name, exact: true }).click();
+  const field = name => page.locator('#bone-fields [name="' + name + '"]');
+  const axis = async name => Number(await field('start' + name).inputValue());
+  const near = (actual, expected, tolerance = 0.025) =>
+    assert.ok(Math.abs(actual - expected) <= tolerance, JSON.stringify({ actual, expected }));
+  await page.locator('#original-file').setInputFiles({ name: 'スナップ確認.png', mimeType: 'image/png', buffer: image(384) });
+  await page.waitForFunction(() => document.querySelector('#status').textContent.includes('原画を読み込みました'));
+  await page.locator('[data-rig-mode="bones"]').click();
+  await click('human-template');
+  await click('actual');
+  assert.ok(await page.locator('#joint-snap').isChecked());
+  assert.equal(await page.locator('#joint-link').inputValue(), 'off');
+  const markerCount = async () => Number(await page.locator('canvas').getAttribute('data-midpoint-markers'));
+  await choose('右手');
+  assert.equal(await markerCount(), 4);
+  await page.screenshot({ path: out('automatic-midpoints-wrist.png') });
+  const box = await page.locator('canvas').boundingBox();
+  const center = [box.x + box.width / 2, box.y + box.height / 2];
+  const screen = ([x, y], zoom = 1, pan = [0, 0]) => [center[0] + (x - 192) * zoom + pan[0],
+    center[1] + (y - 192) * zoom + pan[1]];
+  async function set(x, y) {
+    for (const [name, value] of [['startX', x], ['startY', y]]) {
+      await field(name).fill(String(value));
+      await field(name).blur();
+    }
+  }
+  await choose('左すね');
+  await set(222, 260.5);
+  await choose('右すね');
+  await set(145, 230);
+  await page.mouse.move(...screen([145, 230]));
+  await page.mouse.down();
+  await page.mouse.move(...screen([145, 252.5]));
+  near(await axis('Y'), 260.5);
+  await page.keyboard.down('Alt');
+  near(await axis('Y'), 252.5, 0.75);
+  await page.keyboard.up('Alt');
+  near(await axis('Y'), 260.5);
+  await page.mouse.move(...screen([145, 273.5]));
+  near(await axis('Y'), 260.5);
+  await page.mouse.move(...screen([145, 278.5]));
+  near(await axis('Y'), 278.5, 0.75);
+  await page.mouse.move(...screen([145, 273.5]));
+  near(await axis('Y'), 273.5, 0.75);
+  await page.mouse.move(...screen([145, 254.5]));
+  near(await axis('Y'), 260.5);
+  await page.mouse.up();
+  await click('save');
+  await page.waitForFunction(() => document.querySelector('#status').textContent.includes('保存しました'));
+  const saved = await page.evaluate(async () => {
+    const dir = await navigator.storage.getDirectory();
+    return JSON.parse(await (await (await dir.getFileHandle('fk.rigproject')).getFile()).text());
+  });
+  const { points } = restGeometry(saved.present);
+  const endpoint = (role, end) => points.get(jointKey(saved.present.bones.find(bone => bone.roleId === role).id, end));
+  near(endpoint('shin.left', 'start')[1], endpoint('shin.right', 'start')[1], 1e-12);
+  near(endpoint('shin.left', 'start')[0], 222, 1e-12);
+  near(endpoint('shin.right', 'start')[1], endpoint('thigh.right', 'end')[1], 1e-12);
+  await choose('左すね');
+  near(await axis('X'), 222);
+  near(await axis('Y'), 260.5);
+  await click('undo');
+  await choose('右すね');
+  near(await axis('Y'), 230);
+
+  const midpointSelect = page.locator('#joint-midpoint');
+  await midpointSelect.selectOption('shoulders');
+  const beforeAxis = await axis('Y');
+  await click('use-midpoint-axis');
+  near(Number(await page.locator('#symmetry-axis').inputValue()), 192);
+  near(await axis('Y'), beforeAxis);
+  await midpointSelect.selectOption('hips');
+  await click('use-midpoint-axis');
+  near(Number(await page.locator('#symmetry-axis').inputValue()), 192);
+  await click('pick-midpoint');
+  await page.mouse.click(...screen([100, 200]));
+  await page.mouse.click(...screen([180, 300]));
+  assert.equal(await midpointSelect.inputValue(), 'custom');
+  await click('use-midpoint-axis');
+  const axisX = Number(await page.locator('#symmetry-axis').inputValue());
+  near(axisX, 140, 0.75);
+  near(await axis('Y'), beforeAxis);
+
+  const wheel = -320, zoom = Math.exp(-wheel * 0.0015), pan = [22, -14];
+  await page.mouse.move(...center);
+  await page.mouse.wheel(0, wheel);
+  await page.waitForFunction(() => Number.parseInt(document.querySelector('#zoom').value) > 150);
+  await page.keyboard.down('Space');
+  await page.mouse.move(...center);
+  await page.mouse.down();
+  await page.mouse.move(center[0] + pan[0], center[1] + pan[1]);
+  await page.mouse.up();
+  await page.keyboard.up('Space');
+  await page.mouse.move(...screen([145, 230], zoom, pan));
+  await page.mouse.down();
+  await page.mouse.move(...screen([axisX + 5, 245], zoom, pan), { steps: 4 });
+  near(await axis('X'), axisX);
+  near(await axis('Y'), 250, 0.75);
+  await page.screenshot({ path: out('joint-midpoint-snap.png') });
+  await page.mouse.up();
+  await click('undo');
+  near(await axis('Y'), 230);
+  await midpointSelect.selectOption('off');
+  await page.locator('#joint-snap').uncheck();
+  await page.mouse.move(...screen([145, 230], zoom, pan));
+  await page.mouse.down();
+  await page.mouse.move(...screen([145, 257], zoom, pan));
+  near(await axis('Y'), 257, 0.75);
+  await page.mouse.up();
+  await midpointSelect.selectOption('auto');
+  await page.locator('#joint-snap').check();
+  await set(145, 230);
+  const toggle = page.locator('#toggle-midpoint');
+  assert.equal(await toggle.textContent(), 'この中間点を隠す');
+  const target = [156.672, 260.16];
+  const nearby = [target[0] + 3, target[1] - 2];
+  async function dragNearMidpoint() {
+    await page.mouse.move(...screen([145, 230], zoom, pan));
+    await page.mouse.down();
+    await page.mouse.move(...screen(nearby, zoom, pan));
+    await page.mouse.up();
+  }
+  await dragNearMidpoint();
+  near(await axis('X'), target[0]);
+  near(await axis('Y'), target[1]);
+  await click('undo');
+  await toggle.click();
+  assert.equal(await toggle.textContent(), 'この中間点を再表示');
+  assert.equal(await markerCount(), 3);
+  await choose('左すね');
+  assert.equal(await markerCount(), 3);
+  assert.equal(await toggle.textContent(), 'この中間点を隠す');
+  await choose('右すね');
+  await dragNearMidpoint();
+  near(await axis('X'), nearby[0], 0.75);
+  await click('undo');
+  await toggle.click();
+  assert.equal(await markerCount(), 4);
+  await dragNearMidpoint();
+  near(await axis('X'), target[0]);
+  near(await axis('Y'), target[1]);
+  return { zoom, pan, opposite: true, hysteresis: true, alt: true, midpoint: true,
+    axisPreservesJoints: true, disable: true, automaticMidpoint: true, individualHideAndRestore: true };
+}
+
+async function verifyHumanFitting(page) {
+  const click = id => page.locator('#' + id).click();
+  const status = text => page.waitForFunction(text => document.querySelector('#status').textContent.includes(text), text);
+  const samples = [
+    { width: 500, height: 600, marks: [[210, 80], [215, 295], [163, 145], [260, 150],
+      [180, 520], [259, 556], [132, 230], [302, 235], [185, 415], [257, 427]] },
+    { width: 550, height: 640, marks: [[344, 126], [320, 330], [272, 189], [399, 167],
+      [240, 531], [380, 545], [220, 260], [425, 246], [262, 415], [350, 448]] },
+  ];
+  const results = [];
+  for (const [index, sample] of samples.entries()) {
+    const png = await page.evaluate(({ width, height, marks }) => {
+      const canvas = Object.assign(document.createElement('canvas'), { width, height });
+      const ctx = canvas.getContext('2d');
+      ctx.strokeStyle = '#283a57';
+      ctx.lineWidth = 13;
+      ctx.lineCap = 'round';
+      for (const chain of [[0, 2, 3, 0, 1], [2, 6], [3, 7], [1, 8, 4], [1, 9, 5]]) {
+        ctx.beginPath();
+        ctx.moveTo(...marks[chain[0]]);
+        for (const id of chain.slice(1)) ctx.lineTo(...marks[id]);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#e85c70';
+      for (const point of marks) { ctx.beginPath(); ctx.arc(...point, 6, 0, 2 * Math.PI); ctx.fill(); }
+      return canvas.toDataURL().split(',')[1];
+    }, sample);
+    if (index) {
+      await click('new');
+      await status('新規プロジェクトを作成しました');
+    }
+    await page.locator('#original-file').setInputFiles({ name: '体格' + index + '.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+    await status('原画を読み込みました');
+    await page.locator('[data-rig-mode="bones"]').click();
+    await click('actual');
+    const box = await page.locator('canvas').boundingBox();
+    const pick = ([x, y]) => page.mouse.click(box.x + (box.width - sample.width) / 2 + x,
+      box.y + (box.height - sample.height) / 2 + y);
+    await click('fit-human-template');
+    assert.ok(await page.locator('#fit-human-apply').isDisabled());
+    if (!index) {
+      await pick(sample.marks[0]);
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('#bone-tree button').count(), 0);
+      await click('fit-human-template');
+    }
+    for (const point of sample.marks.slice(0, 6)) await pick(point);
+    assert.ok(await page.locator('#fit-human-apply').isEnabled());
+    for (const point of sample.marks.slice(6)) await pick(point);
+    await page.screenshot({ path: out('fit-human-' + index + '.png') });
+    await click('fit-human-apply');
+    assert.equal(await page.locator('#bone-tree button').count(), 20);
+    await click('undo');
+    assert.equal(await page.locator('#bone-tree button').count(), 0);
+    await click('redo');
+    await click('save');
+    await status('保存しました');
+    const project = await page.evaluate(async () => {
+      const dir = await navigator.storage.getDirectory();
+      return JSON.parse(await (await (await dir.getFileHandle('fk.rigproject')).getFile()).text());
+    });
+    const bones = project.present.bones;
+    const { points } = restGeometry(project.present);
+    const roles = [['head', 'end'], ['pelvis'], ['upperArm.right'], ['upperArm.left'], ['toe.right'],
+      ['toe.left'], ['forearm.right'], ['forearm.left'], ['shin.right'], ['shin.left']];
+    const error = Math.max(...roles.map(([role, end = 'start'], i) => {
+      const [x, y] = points.get(jointKey(bones.find(bone => bone.roleId === role).id, end));
+      return Math.hypot(x - sample.marks[i][0], y - sample.marks[i][1]);
+    }));
+    assert.ok(error <= 1.5, 'Saved points differ from the clicked guides: ' + error);
+    assert.equal(Object.keys(project.assets).length, 1);
+    assert.deepEqual(project.present.parts, []);
+    await click('open');
+    await status('プロジェクトを開きました');
+    await page.locator('[data-rig-mode="bones"]').click();
+    assert.equal(await page.locator('#bone-tree button').count(), 20);
+    const download = page.waitForEvent('download');
+    await click('export');
+    const runtimeFile = out('fitted-human-' + index + '.rigpreview');
+    await (await download).saveAs(runtimeFile);
+    const { character } = await readRuntime(runtimeFile);
+    assert.equal(character.bones.length, bones.length);
+    assert.ok(character.requiredFeatures.includes('rigidFk'));
+    results.push({ ...project.present.canvas, bones: bones.length, clickedPoints: roles.length, error });
+  }
+  return results;
+}
+
+async function verifyAutomaticFitting(paths, expectPartial = false) {
+  assert.ok(paths.length, 'Supply one or more local full-body images for automatic fitting.');
+  const results = [];
+  for (const [index, path] of paths.entries()) {
+    const page = await setup({ automatic: true });
+    try {
+      await page.locator('#original-file').setInputFiles(path);
+      await page.waitForFunction(() =>
+        document.querySelector('#status').textContent.includes('骨格を自動配置しました。'), null, { timeout: 26000 });
+      const count = await page.locator('#bone-tree button').count();
+      assert.equal(count < 20, expectPartial);
+      assert.ok(count >= 6);
+      assert.equal((await page.locator('#status').textContent()).includes('見えている範囲'), expectPartial);
+      assert.equal(await page.locator('[data-rig-mode="bones"]').getAttribute('aria-pressed'), 'true');
+      assert.equal(await page.locator('#joint-midpoint').inputValue(), 'off');
+      const fit = page.locator('#fit');
+      await fit.click();
+      const base = (expectPartial ? 'automatic-partial-' : 'automatic-human-') + index;
+      await page.locator('canvas').screenshot({ path: out(base + '.png') });
+      await page.locator('#undo').click();
+      assert.equal(await page.locator('#bone-tree button').count(), 0);
+      await page.locator('#redo').click();
+      assert.equal(await page.locator('#bone-tree button').count(), count);
+      const download = page.waitForEvent('download');
+      await page.locator('#export').click();
+      const runtime = out(base + '.rigpreview');
+      await (await download).saveAs(runtime);
+      const { character } = await readRuntime(runtime);
+      assert.ok(character.requiredFeatures.includes('rigidFk'));
+      if (expectPartial) assert.ok(character.bones.every(bone => !bone.roleId?.startsWith('toe.')));
+      results.push({ ...character.canvas, bones: character.bones.length, undoRedo: true });
+    } finally {
+      await page.close();
+    }
+  }
+  const blank = await setup({ automatic: true });
+  try {
+    const pixels = new Uint8Array(64 * 96 * 4).fill(255);
+    await blank.locator('#original-file').setInputFiles({ name: 'blank.png', mimeType: 'image/png',
+      buffer: encodePngRgba({ width: 64, height: 96, data: pixels }) });
+    await blank.waitForFunction(() => document.querySelector('#status').textContent.includes('骨格は配置していません'));
+    await blank.locator('[data-rig-mode="bones"]').click();
+    assert.equal(await blank.locator('#bone-tree button').count(), 0);
+  } finally { await blank.close(); }
+  let missingWristKeptFeet = false;
+  let recoveredWrist = false;
+  if (!expectPartial) {
+    const recovered = await setup({ automatic: true });
+    try {
+      await recovered.route('**/api/character-rig/pose', async route => {
+        const response = await route.fetch();
+        const detection = await response.json();
+        detection.joints.r_wrist.confidence = 0;
+        await route.fulfill({ response, json: detection });
+      });
+      await recovered.locator('#original-file').setInputFiles(paths[0]);
+      await recovered.waitForFunction(() => document.querySelector('#status').textContent.includes('骨格を自動配置しました。'));
+      assert.equal(await recovered.locator('#bone-tree button').count(), 20);
+      recoveredWrist = true;
+    } finally { await recovered.close(); }
+    const page = await setup({ automatic: true });
+    try {
+      await page.route('**/api/character-rig/pose', async route => {
+        const response = await route.fetch();
+        const detection = await response.json();
+        for (const key of ['r_wrist', 'r_hand_root', 'r_close_wrist']) detection.joints[key].confidence = 0;
+        await route.fulfill({ response, json: detection });
+      });
+      await page.locator('#original-file').setInputFiles(paths[0]);
+      await page.waitForFunction(() => document.querySelector('#status').textContent.includes('画面左の手首は自動で配置できませんでした。'));
+      const tree = page.locator('#bone-tree');
+      assert.equal(await tree.getByRole('button', { name: '右前腕', exact: true }).count(), 0);
+      for (const name of ['左手', '右足先', '左足先']) assert.equal(await tree.getByRole('button', { name, exact: true }).count(), 1);
+      await page.locator('#save').click();
+      await page.waitForFunction(() => document.querySelector('#status').textContent.includes('保存しました'));
+      await page.locator('#open').click();
+      await page.waitForFunction(() => document.querySelector('#status').textContent.includes('プロジェクトを開きました'));
+      await page.locator('[data-rig-mode="bones"]').click();
+      for (const name of ['左手', '右足先', '左足先']) assert.equal(await tree.getByRole('button', { name, exact: true }).count(), 1);
+      missingWristKeptFeet = true;
+    } finally { await page.close(); }
+  }
+  return { valid: results, blankRejected: true, ...(expectPartial ? {} : { recoveredWrist, missingWristKeptFeet }) };
+}
+
 try {
   await server.listen(0);
   browser = await chromium.launch({ channel: 'chrome' });
@@ -414,13 +946,31 @@ try {
   const history = process.argv.includes('--history');
   const shoulders = process.argv.includes('--shoulders');
   let result, report;
-  if (shoulders) {
+  const auto = process.argv.findIndex(arg => arg === '--auto-fit' || arg === '--auto-fit-partial');
+  if (auto !== -1) {
+    const partial = process.argv[auto] === '--auto-fit-partial';
+    result = await verifyAutomaticFitting(process.argv.slice(auto + 1), partial);
+    report = partial ? 'automatic-partial-fitting.json' : 'automatic-human-fitting.json';
+  } else if (shoulders) {
     result = await verifyShoulderWidths();
     report = 'shoulder-widths.json';
   } else {
     const page = await setup();
-    result = history ? await historyLoad(page) : perf ? await performance(page) : await functional(page);
-    report = history ? 'windows-history.json' : perf ? 'windows-performance.json' : 'chrome.json';
+    const joints = process.argv.includes('--joints');
+    const reference = process.argv.includes('--reference');
+    if (process.argv.includes('--fit-human')) {
+      result = await verifyHumanFitting(page);
+      report = 'human-fitting.json';
+    } else if (process.argv.includes('--snap')) {
+      result = await verifyJointSnapping(page);
+      report = 'joint-snapping.json';
+    } else if (reference) {
+      result = await verifyRigReference(page);
+      report = 'reference.json';
+    } else {
+      result = joints ? await verifyJointEditing(page) : history ? await historyLoad(page) : perf ? await performance(page) : await functional(page);
+      report = joints ? 'joint-editing.json' : history ? 'windows-history.json' : perf ? 'windows-performance.json' : 'chrome.json';
+    }
   }
   await writeFile(out(report), JSON.stringify(result, null, 2));
   console.log(JSON.stringify(result));

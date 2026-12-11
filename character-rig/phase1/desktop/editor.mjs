@@ -1,8 +1,9 @@
 import { createEditorCanvas } from './editorCanvas.mjs';
 import { createEditorTools } from './editorTools.mjs';
 import { createEditorRig } from './editorRig.mjs';
+import { fitDetectedHuman } from '../../phase4/fitHumanTemplate.mjs';
 import {
-  changePivot, editProject, exportRuntime, makePart, newProject, parseProject, readImage,
+  base64ToBytes, changePivot, editProject, exportRuntime, makePart, newProject, parseProject, readImage,
   redo, serializeProject, undo, validPlacement, writeProject,
 } from '../../phase2a/project.mjs';
 
@@ -22,6 +23,51 @@ const status = message => { el('status').textContent = message; };
 const selectedPart = () => project.present.parts.find(part => part.id === selection);
 const selectedGroup = () => project.present.groups.find(group => group.id === selection);
 const busyButtons = ['new', 'open', 'save', 'export', 'import-original', 'import-parts', 'group'];
+
+async function automaticallyPlaceBones(asset) {
+  status('原画の関節を検出しています。');
+  let fitted;
+  try {
+    const response = await fetch('/api/character-rig/pose', {
+      method: 'POST', headers: { 'Content-Type': asset.mime }, body: base64ToBytes(asset.data),
+      signal: AbortSignal.timeout(23000),
+    });
+    if (response.status === 503 || response.status === 404) {
+      status('原画を読み込みました。この環境では骨格の自動配置を利用できません。');
+      return;
+    }
+    if (!response.ok) throw new Error('関節を検出できませんでした。');
+    const detection = await response.json();
+    if (detection.width !== asset.width || detection.height !== asset.height) {
+      throw new Error('原画と検出結果の寸法が合いません。');
+    }
+    fitted = fitDetectedHuman(project.present.canvas, detection);
+  } catch {
+    status('原画を読み込みました。全身の関節を検出できず、骨格は配置していません。');
+    return;
+  }
+  tools.reset();
+  const { partial, ...skeleton } = fitted;
+  rig.showNewSkeleton(skeleton.bones[0].id);
+  update(state => Object.assign(state, skeleton, { trialPose: [] }));
+  if (!partial) {
+    status('原画を読み込みました。骨格を自動配置しました。');
+    return;
+  }
+  const roles = new Set(skeleton.bones.map(bone => bone.roleId));
+  const missing = [];
+  for (const [side, screen] of [['right', '画面左'], ['left', '画面右']]) {
+    // Report the first gap in each chain, since all following segments share it.
+    const arm = [['upperArm', '肘'], ['forearm', '手首'], ['hand', '手先']];
+    const leg = [['thigh', '膝'], ['shin', '足首'], ['toe', '足先']];
+    for (const chain of [arm, leg]) {
+      const gap = chain.find(([role]) => !roles.has(role + '.' + side));
+      if (gap) missing.push(screen + 'の' + gap[1]);
+    }
+  }
+  status('原画を読み込みました。見えている範囲の骨格を自動配置しました。' +
+    (missing.length ? missing.join('、') + 'は自動で配置できませんでした。' : ''));
+}
 
 function draw() {
   const state = preview ? { ...project.present, parts: project.present.parts
@@ -90,7 +136,7 @@ function refresh() {
 }
 
 function lockActions() {
-  const editing = tools.pending() || rig.pending();
+  const editing = tools.pending() || rig.pending() || rig.fittingTemplate();
   for (const id of busyButtons) el(id).disabled = busy || editing;
   el('undo').disabled = busy || editing || project.past.length === 0;
   el('redo').disabled = busy || editing || project.future.length === 0;
@@ -111,7 +157,7 @@ function adopt(next) {
 function update(change, images) { adopt(editProject(project, change, images)); }
 
 async function operation(action) {
-  if (busy || tools.pending() || rig.pending()) return;
+  if (busy || tools.pending() || rig.pending() || rig.fittingTemplate()) return;
   busy = true;
   refresh();
   try { await action(); }
@@ -273,6 +319,7 @@ async function init() {
     toolStart: (...args) => rig.active() ? rig.start(...args) : tools.start(...args),
     toolMove: (...args) => rig.active() ? rig.move(...args) : tools.move(...args),
     toolHover: tools.toolHover,
+    rigHover: rig.hover,
     toolEnd: commit => rig.active() ? rig.end(commit) : tools.end(commit),
     preview(part, diff) {
       try { preview = editPart(part, diff); draw(); }
@@ -318,6 +365,28 @@ async function init() {
     status('Flutter用ファイルのダウンロードを開始しました。');
   });
   el('import-original').onclick = () => chooseFile('original-file');
+  el('auto-fit-human').onclick = () => operation(async () => {
+    const { bones, original } = project.present;
+    if (!original || bones?.length) return;
+    await automaticallyPlaceBones(project.assets[original.assetId]);
+  });
+  el('import-rig-reference').onclick = () => chooseFile('rig-reference-file');
+  el('rig-reference-file').onchange = event => {
+    const [file] = event.target.files;
+    if (!file) return;
+    operation(async () => {
+      const asset = await readImage(file);
+      if (asset.mime !== 'image/png') throw new Error('骨格参照画像にはPNGを選んでください。');
+      await canvas.prepare([asset]);
+      update(state => {
+        const { width, height } = state.canvas;
+        const scale = Math.min(width / asset.width, height / asset.height);
+        state.rigReference = { assetId: asset.id, scale, x: (width - asset.width * scale) / 2,
+          y: (height - asset.height * scale) / 2, opacity: 0.65, visible: true, locked: false, blend: 'normal' };
+      }, [asset]);
+      status('骨格参照画像を読み込みました。');
+    });
+  };
   el('import-parts').onclick = () => chooseFile('parts-file');
   el('original-file').onchange = event => {
     const [file] = event.target.files;
@@ -331,7 +400,8 @@ async function init() {
         state.original = { assetId: asset.id, visible: true, opacity: 0.5, layer: 'back' };
       }, [asset]);
       if (fit) canvas.fit();
-      status('原画を読み込みました。');
+      if (el('auto-rig-original').checked && !project.present.bones?.length) await automaticallyPlaceBones(asset);
+      else status('原画を読み込みました。');
     });
   };
   el('parts-file').onchange = event => {
@@ -391,7 +461,7 @@ async function init() {
       visible: el('original-visible').checked, layer: el('original-layer').value }));
   };
   window.addEventListener('beforeunload', event => {
-    if (unsaved() || tools.pending() || rig.pending()) { event.preventDefault(); event.returnValue = ''; }
+    if (unsaved() || tools.pending() || rig.pending() || rig.fittingTemplate()) { event.preventDefault(); event.returnValue = ''; }
   });
   window.addEventListener('blur', () => {
     if (!busy && tools.pending()) tools.cancel();
@@ -399,17 +469,31 @@ async function init() {
   });
   window.addEventListener('keydown', event => {
     if (busy || event.target.closest?.('dialog')) return;
+    if (rig.fittingTemplate()) {
+      if (event.key === 'Escape' && rig.cancelTemplateFit()) event.preventDefault();
+      return;
+    }
+    if (event.key === 'Alt' && rig.pending() && !event.repeat) {
+      event.preventDefault();
+      rig.snapModifier(true);
+      return;
+    }
     if (event.key === 'Escape' && rig.pending()) {
       canvas.cancelTool(); rig.end(false); event.preventDefault(); return;
     }
     if (rig.pending()) return;
+    if (event.key === 'Escape' && rig.cancelPointPick()) { event.preventDefault(); return; }
     if (tools.key(event)) { event.preventDefault(); return; }
-    if (event.target.closest?.('input,select,textarea')) return;
+    if (event.target.closest?.('input,select,textarea,[contenteditable]')) return;
+    if (rig.key(event)) { event.preventDefault(); return; }
     if ((event.ctrlKey || event.metaKey) && ['z', 'y'].includes(event.key.toLowerCase())) {
       event.preventDefault();
       const forward = event.shiftKey || event.key.toLowerCase() === 'y';
       if (!tools.history(forward) && !tools.pending()) adopt(forward ? redo(project) : undo(project));
     }
+  });
+  window.addEventListener('keyup', event => {
+    if (event.key === 'Alt' && rig.pending()) rig.snapModifier(event.altKey);
   });
 }
 
