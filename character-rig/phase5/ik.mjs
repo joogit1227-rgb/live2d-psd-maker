@@ -1,4 +1,5 @@
 import { degrees, evaluateBones, jointKey, mapPoint, poseEntries, restGeometry } from '../phase4/rig.mjs';
+import { closestLimitedPose } from './poseConstraints.mjs';
 
 export const ikTolerance = 1e-6;
 const radians = Math.PI / 180;
@@ -136,7 +137,7 @@ export function chainPoints(chain, world) {
     end: mapPoint(world.get(chain.b.id), chain.b.length, 0) };
 }
 
-function withRotations(state, chain, rotations) {
+export function withRotations(state, chain, rotations) {
   const trialPose = state.trialPose.filter(item => item.boneId !== chain.a.id && item.boneId !== chain.b.id);
   for (const [index, bone] of [chain.a, chain.b].entries()) {
     const existing = state.trialPose.find(item => item.boneId === bone.id);
@@ -146,7 +147,7 @@ function withRotations(state, chain, rotations) {
   return trialPose;
 }
 
-function verifyLinks(chain, geometry, before, after) {
+export function verifyLinks(chain, geometry, before, after) {
   function endpoint(key, world) {
     const [id, end] = key.split(':');
     return mapPoint(world.get(id), end === 'end' ? geometry.graph.byId.get(id).length : 0, 0);
@@ -164,10 +165,13 @@ function verifyLinks(chain, geometry, before, after) {
   }
 }
 
-export function poseWithIk(state, chain, geometry, world, target, { previous, flip = false, reset = false } = {}) {
+export function poseWithIk(state, chain, geometry, world, target, {
+  previous, flip = false, reset = false, fixed = [], sumLimit, referenceWorld = world, defer = false,
+} = {}) {
   if (chain.reason) throw new Error(chain.reason);
   const points = chainPoints(chain, world), rest = chainPoints(chain, geometry.world);
-  const currentBend = bendDirection(points.base, points.joint, points.end) ??
+  const reference = referenceWorld === world ? points : chainPoints(chain, referenceWorld);
+  const currentBend = bendDirection(reference.base, reference.joint, reference.end) ??
     state.ikBends?.[chain.key]?.direction ?? bendDirection(rest.base, rest.joint, rest.end) ?? chain.defaultBend;
   const ikBends = { ...state.ikBends };
   let trialPose, solution;
@@ -178,12 +182,31 @@ export function poseWithIk(state, chain, geometry, world, target, { previous, fl
   } else {
     solution = solveTwoBone({ ...points, lengths: [chain.a.length, chain.b.length], target,
       bend: flip ? -currentBend : previous?.bend ?? currentBend, previous, flip });
-    const [upper, lower] = solution.angles;
-    const rotations = [
-      degrees(upper - world.get(chain.a.parentId).angle - (chain.a.rotationDeg % 360) * radians),
-      degrees(lower - upper - (chain.b.rotationDeg % 360) * radians),
+    const firstWorldRest = world.get(chain.a.parentId).angle / radians + chain.a.rotationDeg % 360;
+    const secondRest = chain.b.rotationDeg % 360;
+    const local = ([upper, lower]) => [
+      degrees(upper - firstWorldRest * radians), degrees(lower - upper - secondRest * radians),
     ];
     const previousRotations = [chain.a, chain.b].map(bone => state.trialPose.find(item => item.boneId === bone.id)?.rotationDeg ?? 0);
+    let rotations = local(solution.angles);
+    const limits = [state.poseLimits?.[chain.a.id], state.poseLimits?.[chain.b.id]];
+    if (limits.some(limit => limit?.enabled) || fixed.some(value => value !== undefined) || sumLimit) {
+      const bend = flip ? -currentBend : previous?.bend ?? currentBend;
+      if (solution.bend !== bend) {
+        rotations = local(solveTwoBone({ ...points, lengths: [chain.a.length, chain.b.length], target,
+          bend, previous, flip: true }).angles);
+      }
+      solution = closestLimitedPose({ base: points.base, target, lengths: [chain.a.length, chain.b.length],
+        firstWorldRest, secondRest, limits, fixed, sumLimit, bend, ideal: rotations,
+        reference: previous?.rotations ?? [
+          degrees(referenceWorld.get(chain.a.id).angle - referenceWorld.get(chain.a.parentId).angle -
+            chain.a.rotationDeg % 360 * radians),
+          degrees(referenceWorld.get(chain.b.id).angle - referenceWorld.get(chain.a.id).angle - secondRest * radians),
+        ] });
+      if (!solution) throw new Error('曲げる向きと回転範囲を同時に保てません。');
+      if (!solution.reachable) solution.reason = '回転できる範囲では、この位置まで届きません。';
+      rotations = solution.rotations;
+    }
     const samePose = rotations.every((rotation, i) =>
       Math.abs(degrees((rotation - previousRotations[i] % 360) * radians)) <= 1e-9);
     trialPose = samePose ? state.trialPose : withRotations(state, chain, rotations);
@@ -191,6 +214,7 @@ export function poseWithIk(state, chain, geometry, world, target, { previous, fl
       ikBends[chain.key] = { upperId: chain.a.id, lowerId: chain.b.id, direction: solution.bend };
     }
   }
+  if (defer) return { trialPose, ikBends: Object.keys(ikBends).length ? ikBends : undefined, solution };
   const nextWorld = evaluateBones(geometry.graph, poseEntries(geometry.graph, trialPose));
   verifyLinks(chain, geometry, world, nextWorld);
   const actual = chainPoints(chain, nextWorld);

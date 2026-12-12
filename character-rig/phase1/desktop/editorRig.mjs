@@ -5,6 +5,8 @@ import { validateRigReference } from '../../phase2a/project.mjs';
 import { automaticMidpointSource, automaticMidpointSources, jointMidpoint, snapJointPoint } from '../../phase4/jointGuides.mjs';
 import { fitHumanTemplate, fitLandmarks, humanTemplateLinks } from '../../phase4/fitHumanTemplate.mjs';
 import { bendDirection, chainPoints, ikChains, poseWithIk } from '../../phase5/ik.mjs';
+import { limitedRotation, validLimit, withinLimit } from '../../phase5/poseConstraints.mjs';
+import { changeTrialPose, distalBone, pelvisControl, reconcilePoseConstraints, resolvePose } from '../../phase5/posePins.mjs';
 
 export function createEditorRig(api) {
   const el = id => document.getElementById(id);
@@ -80,13 +82,47 @@ export function createEditorRig(api) {
     field.replaceChildren(...available.map(chain => new Option(chain.label, chain.key)));
     field.value = ikSelection;
     const chain = available.find(item => item.key === ikSelection);
+    const pin = state.ikPins?.[chain.key];
+    const distal = distalBone(chain, ikGeometry);
+    const world = posedWorld(ikGeometry, state);
+    const angle = distal && degrees(world.get(distal.id).angle);
+    const waist = pelvisControl(ikGeometry.graph, world);
+    const waistStatus = waist ? waist.reason : '腰のハンドルを使うには、腰の役割を持つボーンを1本設定してください。';
+    el('ik-waist-status').hidden = !waistStatus;
+    el('ik-waist-status').textContent = waistStatus;
     el('ik-status').textContent = chain.reason || (state.showBones === false
       ? 'キャンバスで動かすには「骨格を表示」をオンにしてください。'
       : !chain.b.visible ? 'キャンバスで動かすには、このボーンを表示してください。'
-        : 'ひし形をドラッグして手足を動かします。');
+        : pin?.point ? chain.label + 'の位置を固定しています。腰のハンドルで体を動かせます。'
+          : '手足はひし形、腰は四角いハンドルをドラッグします。');
     el('ik-reset').textContent = chain.key.endsWith('Arm') ? 'この腕を初期姿勢に戻す' : 'この脚を初期姿勢に戻す';
     for (const id of ['ik-flip', 'ik-reset', 'ik-x', 'ik-y']) el(id).disabled = Boolean(chain.reason);
-    syncIkCoordinates(chain.a && chainPoints(chain, posedWorld(ikGeometry, state)).end);
+    for (const id of ['ik-reset', 'ik-x', 'ik-y']) el(id).disabled ||= Boolean(pin?.point);
+    el('ik-pin-position').textContent = pin?.point ? '位置の固定を解除' : '位置を固定';
+    el('ik-pin-position').setAttribute('aria-pressed', String(Boolean(pin?.point)));
+    el('ik-pin-position').disabled = !pin?.point && Boolean(chain.reason);
+    el('ik-pin-angle').textContent = pin?.angle ? '角度の固定を解除' : '今の向きを固定';
+    el('ik-pin-angle').setAttribute('aria-pressed', String(Boolean(pin?.angle)));
+    el('ik-pin-angle').disabled = !pin?.angle && (!distal || distal.locked);
+    el('ik-apply-angle').disabled = !distal || distal.locked;
+    el('ik-angle-value').disabled = !distal || distal.locked;
+    el('ik-angle-value').value = distal ? formatted(pin?.angle?.worldDeg ?? angle) : '';
+    el('ik-angle-status').textContent = !distal ? '手や足先のボーンがつながっていないため、位置だけ固定できます。' :
+      distal.locked ? '手や足先のボーンがロックされています。' : pin?.angle ? '角度を固定しています。' : '現在 ' + formatted(angle) + '°';
+    el('ik-contact').hidden = !chain.key.endsWith('Leg');
+    el('ik-contact').disabled = Boolean(chain.reason || !distal || distal.locked);
+    el('ik-ground').checked = state.groundGuide?.visible ?? false;
+    const canContact = limb => !limb.reason && Boolean(distalBone(limb, ikGeometry) && !distalBone(limb, ikGeometry).locked);
+    const [left, right] = available.filter(limb => limb.key.endsWith('Leg'));
+    el('ik-contact-left').disabled = !canContact(left);
+    el('ik-contact-right').disabled = !canContact(right);
+    el('ik-contact-both').disabled = !canContact(left) || !canContact(right);
+    el('ik-pin-hands').disabled = available.some(limb => limb.key.endsWith('Arm') && limb.reason);
+    el('ik-unpin-all').disabled = !state.ikPins;
+    const pins = Object.values(state.ikPins ?? {});
+    el('ik-unpin-positions').disabled = !pins.some(item => item.point);
+    el('ik-unpin-angles').disabled = !pins.some(item => item.angle);
+    syncIkCoordinates(chain.a && chainPoints(chain, world).end);
   }
 
   el('pose-method').onchange = () => {
@@ -112,6 +148,10 @@ export function createEditorRig(api) {
       api.update(state => {
         ensure(state);
         fn(state);
+        if (mode === 'bones') {
+          const released = reconcilePoseConstraints(present(), state);
+          if (released.length) api.status('骨格が変わったため、固定を解除しました。' + released.join('、'));
+        }
         validateRigState(state);
       });
     } catch (error) {
@@ -215,6 +255,17 @@ export function createEditorRig(api) {
     poseFields.hidden = mode !== 'pose' || !bone || usingIk();
     refreshIk(state);
     el('pose-actions').hidden = mode !== 'pose';
+    el('pose-limits').hidden = mode !== 'pose' || !bone;
+    if (mode === 'pose' && bone) {
+      const limit = state.poseLimits?.[bone.id];
+      const current = state.trialPose?.find(item => item.boneId === bone.id)?.rotationDeg ?? 0;
+      el('pose-limit-name').textContent = bone.name + '　現在 ' + formatted(limitedRotation(current, limit)) + '°';
+      el('pose-limit-enabled').checked = limit?.enabled ?? false;
+      el('pose-limit-min').value = limit?.minDeg ?? -180;
+      el('pose-limit-max').value = limit?.maxDeg ?? 180;
+      el('pose-limit-save').disabled = bone.locked;
+      el('pose-limit-clear').disabled = bone.locked || !limit;
+    }
     el('binding-fields').hidden = mode !== 'bones';
     if (bone) {
       const start = world.get(bone.id), end = mapPoint(start, bone.length, 0);
@@ -286,7 +337,20 @@ export function createEditorRig(api) {
     const shown = posed.showBones ?? true;
     const ikActive = usingIk();
     const selectedLine = ikActive ? null : selected;
-    drawnIk = ikActive && shown ? ikFor(state).map(chain => ikHandle(chain, world)).filter(Boolean) : [];
+    drawnIk = shown && (ikActive || (mode === 'pose' && state.ikPins)) ? ikFor(state).map(chain => {
+      const pin = state.ikPins?.[chain.key];
+      if (!ikActive && !pin) return null;
+      const handle = ikHandle(chain, world);
+      if (!handle) return null;
+      return { ...handle, pinned: Boolean(pin?.point), anglePinned: Boolean(pin?.angle) };
+    }).filter(Boolean) : [];
+    const waist = ikActive && shown && pelvisControl(graph, world);
+    if (waist) drawnIk.push(waist);
+    const limited = state.poseLimits?.[selected];
+    const arcBone = graph.byId.get(selected);
+    const arc = mode === 'pose' && shown && limited?.enabled && el('pose-limit-arc').checked && arcBone &&
+      { center: world.get(selected), min: limited.minDeg, max: limited.maxDeg,
+        angle: world.get(arcBone.parentId).angle + arcBone.rotationDeg % 360 * Math.PI / 180 };
     let ikGuide;
     if (ikActive && shown && el('ik-guides').checked) {
       const chain = selectedChain();
@@ -310,8 +374,12 @@ export function createEditorRig(api) {
         .map(source => jointMidpoint(geometry, source, pickedPoints)).filter(Boolean) : [];
     return { state: { ...state, parts }, tool: { mode: 'rig', operation: mode, lines: (shown || fitting) ? lines : [], joints,
       fitPoints: fitting?.points.filter(Boolean),
-      ikHandles: drawnIk, ikSelection, ikHover, ikGuide, ikDragging: draft?.operation === 'ik',
+      ikHandles: drawnIk, ikSelection: ikActive ? ikSelection : null, ikHover, ikGuide, ikDragging: draft?.operation === 'ik',
       ikDrag: draft?.ikResult?.solution,
+      ikBlocked: draft?.ikBlocked,
+      waistRequest: draft?.ikBlocked && draft.waistTarget,
+      groundY: ikActive && state.groundGuide?.visible ? draft?.groundY ?? state.groundGuide.y : null,
+      poseLimitArc: arc,
       ikSolveMs: draft?.ikSolveMs,
       activeJoint, paired, hovered, reference: mode === 'bones' ? posed.rigReference : null,
       axis: mode === 'bones' && el('show-symmetry-axis').checked ? posed.symmetryAxis ?? state.canvas.width / 2 : null,
@@ -348,10 +416,46 @@ export function createEditorRig(api) {
   }
 
   function trialChange(state, bone, changes) {
-    const index = state.trialPose.findIndex(item => item.boneId === bone.id);
-    const value = { boneId: bone.id, rotationDeg: 0, ...state.trialPose[index], ...changes };
-    if (index >= 0) state.trialPose.splice(index, 1);
-    if (value.rotationDeg || value.dx || value.dy) state.trialPose.push(value);
+    if (changes.rotationDeg !== undefined && !withinLimit(changes.rotationDeg, state.poseLimits?.[bone.id])) {
+      changes.rotationDeg = limitedRotation(changes.rotationDeg, state.poseLimits[bone.id]);
+      api.status('設定した回転範囲の端に達しました。');
+    }
+    state.trialPose = changeTrialPose(state, bone.id, changes);
+  }
+
+  function checkFk(state, fkId) {
+    const original = present();
+    if (original.ikPins || original.poseLimits) {
+      const all = ikFor(original);
+      applyIk(state, resolvePose(state, ikGeometry, all, posedWorld(ikGeometry, original), { fkId }));
+    }
+  }
+
+  el('pose-limit-save').onclick = () => edit(state => {
+    const bone = selectedBone();
+    if (!bone || bone.locked || mode !== 'pose') return;
+    const limit = { enabled: el('pose-limit-enabled').checked,
+      minDeg: el('pose-limit-min').valueAsNumber, maxDeg: el('pose-limit-max').valueAsNumber };
+    if (!validLimit(limit)) throw new Error('下限は−180°から180°、上限は下限以上で、範囲は360°以内にしてください。');
+    const current = state.trialPose.find(item => item.boneId === bone.id)?.rotationDeg ?? 0;
+    if (!withinLimit(current, limit)) throw new Error('現在の角度を含む範囲を指定してください。');
+    state.poseLimits = { ...state.poseLimits, [bone.id]: limit };
+  });
+  el('pose-limit-clear').onclick = () => edit(state => {
+    if (!selectedBone()?.locked && state.poseLimits) {
+      delete state.poseLimits[selected];
+      if (!Object.keys(state.poseLimits).length) delete state.poseLimits;
+    }
+  });
+  el('pose-limit-arc').onchange = () => api.draw();
+  el('ik-ground').onchange = event => edit(state => {
+    state.groundGuide = { y: state.groundGuide?.y ?? state.canvas.height * 0.85, visible: event.target.checked };
+  });
+
+  function hitGround(point, scale) {
+    const state = present(), ground = state.groundGuide;
+    return ground?.visible && el('ik-more').open && point[0] >= 0 && point[0] <= state.canvas.width &&
+      Math.abs(point[1] - ground.y) * scale[1] <= 8;
   }
 
   function segmentDistance(point, a, b) {
@@ -376,9 +480,15 @@ export function createEditorRig(api) {
     const { tool } = rigState(present());
     if (usingIk()) {
       const hit = hitIk(point, screenScale);
-      if (!hit) return false;
-      ikSelection = hit.key;
+      if (!hit) {
+        if (!hitGround(point, screenScale)) return false;
+        draft = { operation: 'ground', origin: point, groundY: present().groundGuide.y };
+        api.refresh();
+        return true;
+      }
+      if (hit.key !== 'pelvis') ikSelection = hit.key;
       if (hit.reason) { api.refresh(); api.status(hit.reason); return false; }
+      if (hit.pinned) { api.refresh(); api.status('固定した位置を動かすには、位置の固定を解除してください。'); return false; }
       const state = present(), geometry = ikGeometry;
       draft = { operation: 'ik', origin: point, hit, geometry, world: posedWorld(geometry, state) };
       api.refresh();
@@ -470,7 +580,8 @@ export function createEditorRig(api) {
     if (usingIk() && !draft) {
       const hit = point && hitIk(point, screenScale);
       if ((hit?.key ?? null) !== ikHover) { ikHover = hit?.key ?? null; api.draw(); }
-      return hit ? hit.reason ? 'not-allowed' : 'grab' : '';
+      return hit ? hit.reason || hit.pinned ? 'not-allowed' : 'grab' :
+        point && hitGround(point, screenScale) ? 'ns-resize' : '';
     }
     if (mode !== 'bones' || draft) return '';
     if (pendingPoints || fitting) return point ? 'crosshair' : '';
@@ -486,6 +597,11 @@ export function createEditorRig(api) {
 
   function move(point, _time, alt = false) {
     if (!draft) return;
+    if (draft.operation === 'ground') {
+      draft.groundY = present().groundGuide.y + point[1] - draft.origin[1];
+      api.draw();
+      return;
+    }
     if (draft.operation === 'ik') {
       draft.latest = point;
       draft.frame ??= requestAnimationFrame(() => {
@@ -526,13 +642,14 @@ export function createEditorRig(api) {
           const angleAt = ([x, y]) => Math.atan2(y - hit.start[1], x - hit.start[0]);
           trialChange(state, bone, { rotationDeg: degrees((prev?.rotationDeg ?? 0) * Math.PI / 180 + angleAt(point) - angleAt(origin)) });
         }
+        checkFk(state, bone.id);
       }
       validateRigState(state);
       draft.state = state;
       if (mode === 'bones') syncGeometry(state);
       api.draw();
     } catch (error) {
-      draft.state = null;
+      if (mode === 'bones' || !present().ikPins) draft.state = null;
       if (draft.operation === 'joint') draft.snapped = {};
       if (mode === 'bones') syncGeometry(present());
       if (draft.operation === 'reference') syncReference(present().rigReference);
@@ -549,14 +666,29 @@ export function createEditorRig(api) {
     if (!ikResult && target.every((value, index) => value === hit.point[index])) return;
     const started = measure ? performance.now() : 0;
     try {
-      draft.ikResult = poseWithIk(present(), hit, geometry, world, target, { previous: ikResult?.solution });
+      const state = present();
+      if (hit.key === 'pelvis') {
+        draft.waistTarget = target;
+        const pose = state.trialPose.find(item => item.boneId === hit.root.id);
+        const trialPose = changeTrialPose(state, hit.root.id, {
+          dx: (pose?.dx ?? 0) + target[0] - hit.point[0], dy: (pose?.dy ?? 0) + target[1] - hit.point[1],
+        });
+        draft.ikResult = resolvePose({ ...state, trialPose }, geometry, chains, world,
+          { referenceWorld: ikResult?.world ?? world });
+      } else {
+        draft.ikResult = state.ikPins ? resolvePose(state, geometry, chains, world,
+          { chain: hit, target, previous: ikResult?.solution, referenceWorld: ikResult?.world ?? world }) :
+          poseWithIk(state, hit, geometry, world, target, { previous: ikResult?.solution });
+      }
+      if (draft.ikBlocked) api.status('固定を保って動かせます。');
       draft.ikBlocked = false;
-      if (measure) draft.ikSolveMs = performance.now() - started;
-      if (el('ik-precision').open) syncIkCoordinates(draft.ikResult.solution.reached);
+      if (draft.ikResult.solution?.reason) api.status(draft.ikResult.solution.reason);
+      if (el('ik-precision').open && draft.ikResult.solution) syncIkCoordinates(draft.ikResult.solution.reached);
     } catch (error) {
       draft.ikBlocked = true;
       api.status(error.message);
     }
+    if (measure) draft.ikSolveMs = performance.now() - started;
     api.draw();
   }
 
@@ -573,12 +705,70 @@ export function createEditorRig(api) {
       if (!chain.a || chain.reason) return;
       const world = posedWorld(ikGeometry, state);
       const end = chainPoints(chain, world).end;
-      applyIk(state, poseWithIk(state, chain, ikGeometry, world, targetFor(end), options));
+      const pin = state.ikPins?.[chain.key];
+      if (pin?.point && !options?.flip) throw new Error('固定した位置を動かすには、位置の固定を解除してください。');
+      applyIk(state, state.ikPins ? resolvePose(state, ikGeometry, chains, world, { chain, target: targetFor(end), ...options }) :
+        poseWithIk(state, chain, ikGeometry, world, targetFor(end), options));
     });
   }
 
   el('ik-flip').onclick = () => editIk(point => point, { flip: true });
   el('ik-reset').onclick = () => editIk(point => point, { reset: true });
+  function changePins(forChains, update, removing = false) {
+    edit(state => {
+      const all = ikFor(present());
+      const world = posedWorld(ikGeometry, state);
+      const pins = state.ikPins ?? {};
+      for (const chain of all.filter(forChains)) {
+        const pin = pins[chain.key] ?? {};
+        update(pin, chain, world);
+        if (pin.point || pin.angle) pins[chain.key] = { ...pin, upperId: chain.a.id, lowerId: chain.b.id };
+        else delete pins[chain.key];
+      }
+      if (Object.keys(pins).length) {
+        state.ikPins = pins;
+        if (!removing) applyIk(state, resolvePose(state, ikGeometry, all, world));
+      } else delete state.ikPins;
+    });
+  }
+
+  const currentChain = chain => chain.key === ikSelection;
+  function pinPoint(pin, chain, world) {
+    if (chain.reason) throw new Error(chain.reason);
+    pin.point = chainPoints(chain, world).end;
+  }
+  function pinAngle(pin, chain, world, angle) {
+    const distal = distalBone(chain, ikGeometry);
+    if (!distal || distal.locked) throw new Error('角度を固定できる手や足先のボーンを確認してください。');
+    pin.angle = { boneId: distal.id, worldDeg: angle ?? degrees(world.get(distal.id).angle) };
+  }
+  el('ik-pin-position').onclick = () => changePins(currentChain, (pin, chain, world) => {
+    if (pin.point) delete pin.point;
+    else pinPoint(pin, chain, world);
+  }, Boolean(present().ikPins?.[ikSelection]?.point));
+  el('ik-pin-angle').onclick = () => changePins(currentChain, (pin, chain, world) => {
+    if (pin.angle) delete pin.angle;
+    else pinAngle(pin, chain, world);
+  }, Boolean(present().ikPins?.[ikSelection]?.angle));
+  el('ik-apply-angle').onclick = () => {
+    const angle = el('ik-angle-value').valueAsNumber;
+    if (!Number.isFinite(angle)) { api.status('固定する角度を入力してください。'); return; }
+    changePins(currentChain, (pin, chain, world) => pinAngle(pin, chain, world, degrees(angle * Math.PI / 180)));
+  };
+  const contact = predicate => changePins(predicate, (pin, chain, world) => {
+    if (!pin.point) pinPoint(pin, chain, world);
+    if (!pin.angle) pinAngle(pin, chain, world);
+  });
+  el('ik-contact').onclick = () => contact(currentChain);
+  el('ik-contact-left').onclick = () => contact(chain => chain.key === 'leftLeg');
+  el('ik-contact-right').onclick = () => contact(chain => chain.key === 'rightLeg');
+  el('ik-contact-both').onclick = () => contact(chain => chain.key.endsWith('Leg'));
+  el('ik-pin-hands').onclick = () => changePins(chain => chain.key.endsWith('Arm'), (pin, chain, world) => {
+    if (!pin.point) pinPoint(pin, chain, world);
+  });
+  el('ik-unpin-positions').onclick = () => changePins(() => true, pin => { delete pin.point; }, true);
+  el('ik-unpin-angles').onclick = () => changePins(() => true, pin => { delete pin.angle; }, true);
+  el('ik-unpin-all').onclick = () => edit(state => { delete state.ikPins; });
   for (const [axis, id] of ['ik-x', 'ik-y'].entries()) {
     const field = el(id);
     field.onchange = () => {
@@ -604,10 +794,17 @@ export function createEditorRig(api) {
   }
 
   function end(commit) {
+    if (draft?.operation === 'ground') {
+      const y = draft.groundY;
+      draft = null;
+      if (commit) edit(state => { state.groundGuide.y = y; });
+      else api.refresh();
+      return;
+    }
     if (draft?.operation === 'ik') {
       cancelAnimationFrame(draft.frame);
       if (commit) updateIkDrag();
-      const result = commit && !draft.ikBlocked && draft.ikResult;
+      const result = commit && draft.ikResult;
       draft = null;
       if (result) edit(state => applyIk(state, result));
       else api.refresh();
@@ -616,6 +813,7 @@ export function createEditorRig(api) {
     const state = draft?.state, operation = draft?.operation;
     draft = null;
     if (commit && state && operation === 'reference') api.update(target => { target.rigReference = state.rigReference; });
+    else if (commit && state && mode === 'pose') edit(target => applyIk(target, state));
     else if (commit && state) edit(target => {
       target.bones = state.bones;
       target.trialPose = state.trialPose;
@@ -664,6 +862,7 @@ export function createEditorRig(api) {
     if (mode !== 'pose' || usingIk() || !bone || bone.locked) return;
     if (!Number.isFinite(field.valueAsNumber)) throw new Error('有限の数値を入力してください。');
     trialChange(state, bone, { [field.name]: field.valueAsNumber });
+    checkFk(state, bone.id);
   });
   el('human-template').onclick = () => edit(state => {
     if (mode !== 'bones' || state.bones.length) return;
@@ -813,9 +1012,20 @@ export function createEditorRig(api) {
   el('show-bones').onchange = event => edit(state => { state.showBones = event.target.checked; });
   el('bone-opacity').onchange = event => edit(state => { state.boneOpacity = event.target.valueAsNumber / 100; });
   el('reset-bone-pose').onclick = () => edit(state => {
+    const bone = selectedBone();
+    if (!bone || bone.locked) return;
     state.trialPose = state.trialPose.filter(item => item.boneId !== selected);
+    if (!withinLimit(0, state.poseLimits?.[bone.id])) throw new Error('初期姿勢はこのボーンの回転範囲外です。');
+    checkFk(state, selected);
   });
-  el('reset-pose').onclick = () => edit(state => { state.trialPose = []; delete state.ikBends; });
+  el('reset-pose').onclick = () => edit(state => {
+    state.trialPose = [];
+    delete state.ikBends;
+    if (state.ikPins || state.poseLimits) {
+      const all = ikFor(present());
+      applyIk(state, resolvePose(state, ikGeometry, all, posedWorld(ikGeometry, present())));
+    }
+  });
   el('unbound-only').onchange = refresh;
   function assign(id) {
     const activePart = api.selectedPart();
@@ -838,6 +1048,8 @@ export function createEditorRig(api) {
     reset() {
       mode = selected = draft = fitting = null;
       el('pose-method').value = 'fk';
+      el('pose-limits').open = false;
+      el('pose-limit-arc').checked = el('ik-more').open = el('ik-fixed-angle').open = false;
       el('ik-guides').checked = el('ik-precision').open = false;
       ikSelection = 'leftArm';
       ikHover = null;

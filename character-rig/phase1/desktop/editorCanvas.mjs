@@ -86,6 +86,14 @@ export async function createEditorCanvas(viewport, callbacks) {
       if (tool.axis != null) {
         guide([tool.axis, 0], [tool.axis, height], 0xdd91f4);
       }
+      if (tool.groundY != null) guide([0, tool.groundY], [width, tool.groundY], 0xe6c0ff);
+      if (tool.poseLimitArc) {
+        const { center: { x, y }, min, max, angle } = tool.poseLimitArc;
+        const r = 32 / zoom, rad = Math.PI / 180;
+        if (max - min >= 360) outline.circle(x, y, r);
+        else outline.arc(x, y, r, angle + min * rad, angle + max * rad);
+        outline.stroke({ color: 0xffbd81, width: 3 / zoom });
+      }
       if (tool.ikGuide) {
         const { base, joint, end, inner, outer, direction } = tool.ikGuide;
         for (const radius of [inner, outer]) {
@@ -169,15 +177,33 @@ export async function createEditorCanvas(viewport, callbacks) {
         diamond(solution.target, 9, null, 0xff9683);
       }
       const handles = tool.ikHandles ?? [];
+      const waist = handles.find(handle => handle.key === 'pelvis');
+      if (waist && tool.waistRequest) {
+        guide(waist.point, tool.waistRequest, 0xff9683);
+        const [x, y] = tool.waistRequest;
+        const r = 9 / zoom;
+        outline.rect(x - r, y - r, 2 * r, 2 * r).stroke({ color: 0xff9683, width: 2 / zoom });
+      }
       for (const handle of [...handles].sort((a, b) =>
         Number(a.key === tool.ikSelection) - Number(b.key === tool.ikSelection))) {
         const active = handle.key === tool.ikSelection;
         const hovered = handle.key === tool.ikHover;
         const color = handle.reason ? 0xa7a1af : active && tool.ikDragging ? 0x81efd8 :
           active ? 0xffca71 : hovered ? 0x81efd8 : 0x50c2e4;
-        diamond(handle.point, active || hovered ? 9 : 7, color, 0x302938, active ? 3 : 2);
+        const [x, y] = handle.point;
+        if (handle.key === 'pelvis') {
+          const r = (hovered ? 11 : 9) / zoom;
+          outline.rect(x - r, y - r, 2 * r, 2 * r).fill(handle.reason ? 0xa7a1af : 0xffca71)
+            .stroke({ color: 0x302938, width: 2 / zoom });
+          outline.moveTo(x - 4 / zoom, y).lineTo(x + 4 / zoom, y)
+            .moveTo(x, y - 4 / zoom).lineTo(x, y + 4 / zoom).stroke({ color: 0x302938, width: 1.5 / zoom });
+        } else diamond(handle.point, active || hovered ? 9 : 7, color, 0x302938, active ? 3 : 2);
+        if (handle.pinned) outline.circle(x, y, 12 / zoom).stroke({ color: 0x302938, width: 2 / zoom });
+        if (handle.anglePinned) {
+          outline.moveTo(x - 4 / zoom, y - 3 / zoom).lineTo(x - 4 / zoom, y + 3 / zoom)
+            .lineTo(x + 3 / zoom, y + 3 / zoom).stroke({ color: 0x302938, width: 2 / zoom });
+        }
         if (handle.reason) {
-          const [x, y] = handle.point;
           outline.moveTo(x - 3 / zoom, y - 3 / zoom).lineTo(x + 3 / zoom, y + 3 / zoom)
             .stroke({ color: 0x302938, width: 1.5 / zoom });
         }
@@ -185,11 +211,14 @@ export async function createEditorCanvas(viewport, callbacks) {
     }
     if (measure) {
       app.canvas.dataset.midpointMarkers = (tool?.otherMidpoints?.length ?? 0) + Number(Boolean(tool?.midpoint));
-      app.canvas.dataset.ikHandles = JSON.stringify((tool?.ikHandles ?? []).map(({ key, point, reason }) =>
-        ({ key, point, reason, screen: [point[0] * zoom + panX, point[1] * zoom + panY] })));
+      app.canvas.dataset.ikHandles = JSON.stringify((tool?.ikHandles ?? []).map(({ key, point, reason, pinned, anglePinned }) =>
+        ({ key, point, reason, pinned, anglePinned, screen: [point[0] * zoom + panX, point[1] * zoom + panY] })));
       app.canvas.dataset.ikReachable = tool?.ikDrag ? String(tool.ikDrag.reachable) : '';
       app.canvas.dataset.ikGuide = String(Boolean(tool?.ikGuide));
       app.canvas.dataset.ikSolveMs = tool?.ikSolveMs ?? '';
+      app.canvas.dataset.ikBlocked = String(Boolean(tool?.ikBlocked));
+      app.canvas.dataset.groundY = tool?.groundY ?? '';
+      app.canvas.dataset.poseLimitArc = String(Boolean(tool?.poseLimitArc));
     }
     app.render();
     callbacks.zoom(zoom);
@@ -255,6 +284,7 @@ export async function createEditorCanvas(viewport, callbacks) {
   }
 
   function render(next, projectAssets, selection, editing, projectMasks) {
+    const started = measure ? performance.now() : 0;
     state = next;
     assets = projectAssets;
     selected = selection;
@@ -321,6 +351,7 @@ export async function createEditorCanvas(viewport, callbacks) {
         sum + entry.rect.width * entry.rect.height, 0);
     }
     redraw();
+    if (measure) app.canvas.dataset.renderMs = performance.now() - started;
   }
 
   function center(nextZoom) {

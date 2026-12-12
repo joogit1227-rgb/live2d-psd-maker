@@ -127,20 +127,26 @@ async function verifyUi() {
     tap(boundsOf(xml, '試験ポーズ'));
     xml = dump();
     const trial = await screenshot('trial');
-    assert.notDeepEqual(rows(trial), rows(initial));
+    assert.ok(!rows(trial).equals(rows(initial)), 'The trial pose should differ from the rest pose');
     const slider = boundsOf(xml, '\\d+%');
     assert.ok(slider, 'FK rotation slider not found');
     tap(slider, 0.68);
     xml = dump();
     const rotated = await screenshot('rotated');
-    assert.notDeepEqual(rows(rotated), rows(trial));
+    assert.ok(!rows(rotated).equals(rows(trial)), 'The rotation slider should change the trial pose');
     tap(boundsOf(xml, '選択ボーンを戻す'));
     xml = dump();
-    assert.deepEqual(rows(await screenshot('reset-bone')), rows(trial));
+    const resetBone = await screenshot('reset-bone');
+    const selected = character.bones[0].id;
+    const expectedReset = character.trialPose.filter(item => item.boneId !== selected);
+    const reset = expectedReset.length === character.trialPose.length
+      ? null : testPixels(resetBone, expectedReset);
+    if (!reset) assert.ok(rows(resetBone).equals(rows(trial)), 'Reset should restore the trial pixels');
     tap(boundsOf(xml, '初期姿勢'));
     dump();
-    assert.deepEqual(rows(await screenshot('reset-all')), rows(initial));
-    return { serial, initial: testPixels(initial, []), trial: testPixels(trial, character.trialPose), sliderAndResets: true };
+    assert.ok(rows(await screenshot('reset-all')).equals(rows(initial)), 'Rest pose should restore the initial pixels');
+    return { serial, initial: testPixels(initial, []), trial: testPixels(trial, character.trialPose),
+      ...(reset && { reset }), sliderAndResets: true };
   } finally {
     shell('rm', '-f', dumpPath);
   }

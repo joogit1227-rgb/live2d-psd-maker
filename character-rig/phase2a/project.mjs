@@ -4,6 +4,7 @@ import { croppedPlacement, decodeTile, tileSize, verifyPolygon } from '../phase3
 import { exportMasked } from '../phase3a/bitmap.mjs';
 import { evaluateBones, identity, transformPartBetween, validateRigState } from '../phase4/rig.mjs';
 import { pruneIkBends, validateIkBends } from '../phase5/ik.mjs';
+import { reconcilePoseConstraints, validatePoseConstraints } from '../phase5/posePins.mjs';
 
 export const projectKind = 'character-rig-project';
 export const runtimeKind = 'character-rig-preview';
@@ -118,6 +119,7 @@ export function editProject(project, edit, additions = [], maskAdditions = {}) {
   const present = structuredClone(project.present);
   edit(present);
   pruneIkBends(present);
+  reconcilePoseConstraints(project.present, present);
   if (JSON.stringify(present) === JSON.stringify(project.present)) return project;
   const next = { ...project, present, past: [...project.past, project.present].slice(-historyLimit), future: [] };
   const assets = { ...project.assets, ...Object.fromEntries(additions.map(asset => [asset.id, asset])) };
@@ -204,6 +206,8 @@ function verifyState(state, assets, masks, lineage, version) {
     throw new Error('骨格の参照がありません。');
   }
   validateIkBends(state);
+  if (state.groundGuide !== undefined && version !== 3) throw new Error('地面の目安にはプロジェクト形式v3が必要です。');
+  validatePoseConstraints(state);
   if (state.groups.some(group => typeof group.name !== 'string' || !group.name.trim())) {
     throw new Error('グループ名が不正です。');
   }
