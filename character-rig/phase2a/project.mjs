@@ -5,6 +5,7 @@ import { exportMasked } from '../phase3a/bitmap.mjs';
 import { evaluateBones, identity, transformPartBetween, validateRigState } from '../phase4/rig.mjs';
 import { pruneIkBends, validateIkBends } from '../phase5/ik.mjs';
 import { reconcilePoseConstraints, validatePoseConstraints } from '../phase5/posePins.mjs';
+import { retainSavedPoses, verifyPoseLibrary } from '../phase5/savedPoses.mjs';
 
 export const projectKind = 'character-rig-project';
 export const runtimeKind = 'character-rig-preview';
@@ -115,13 +116,14 @@ function usedAssets(project) {
   return ids;
 }
 
-export function editProject(project, edit, additions = [], maskAdditions = {}) {
+export function editProject(project, edit, additions = [], maskAdditions = {}, poseRecords = project.savedPoseRecords) {
   const present = structuredClone(project.present);
   edit(present);
   pruneIkBends(present);
   reconcilePoseConstraints(project.present, present);
   if (JSON.stringify(present) === JSON.stringify(project.present)) return project;
   const next = { ...project, present, past: [...project.past, project.present].slice(-historyLimit), future: [] };
+  retainSavedPoses(next, poseRecords);
   const assets = { ...project.assets, ...Object.fromEntries(additions.map(asset => [asset.id, asset])) };
   next.assets = Object.fromEntries([...usedAssets(next)].map(id => [id, assets[id]]));
   const rigVersion = present.bones !== undefined || present.rigReference !== undefined;
@@ -282,6 +284,7 @@ export function verifyProjectStructure(project) {
       !project.assets || typeof project.assets !== 'object' || Array.isArray(project.assets)) {
     throw new Error('対応していないプロジェクト形式です。');
   }
+  verifyPoseLibrary(project);
   const assets = Object.values(project.assets);
   indexIds(assets);
   for (const [id, asset] of Object.entries(project.assets)) {

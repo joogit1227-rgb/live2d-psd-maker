@@ -164,6 +164,19 @@ export function resolvePose(state, geometry, chains, before, { chain, target, pr
     (tentativePose.get(fkId)?.rotationDeg ?? 0) * rad) > angleTolerance) {
     throw new Error('指定した角度と手足の固定を同時に保てません。');
   }
+  checkPoseTransition(next, geometry, chains, before, finalWorld, finalPose);
+  if (chain && solution) {
+    const actual = chainPoints(chain, finalWorld);
+    if (distance(actual.end, solution.reached) > positionTolerance || distance(actual.joint, solution.middle) > positionTolerance) {
+      throw new Error('関節のつながりを保てないため、手足を動かせません。');
+    }
+  }
+  return { trialPose: next.trialPose, ikBends: next.ikBends, solution, world: finalWorld };
+}
+
+export function checkPoseTransition(state, geometry, chains, before, finalWorld,
+  finalPose = poseEntries(geometry.graph, state.trialPose ?? [])) {
+  const { graph } = geometry;
   const affected = new Set();
   for (const bone of graph.ordered) {
     if (!withinLimit(finalPose.get(bone.id)?.rotationDeg ?? 0, state.poseLimits?.[bone.id])) {
@@ -178,8 +191,9 @@ export function resolvePose(state, geometry, chains, before, { chain, target, pr
     }
   }
   verifyLinks({ affected }, geometry, before, finalWorld);
-  for (const item of targets) {
+  for (const item of chains) {
     const pin = state.ikPins?.[item.key];
+    if (pin && !pinMatches(pin, item)) throw new Error('固定に使うボーンのつながりを確認してください。');
     if (pin?.point && distance(chainPoints(item, finalWorld).end, pin.point) > positionTolerance) {
       throw new Error(item.label + 'の位置を保てません。');
     }
@@ -187,11 +201,4 @@ export function resolvePose(state, geometry, chains, before, { chain, target, pr
       throw new Error(item.label + 'の角度を保てません。');
     }
   }
-  if (chain && solution) {
-    const actual = chainPoints(chain, finalWorld);
-    if (distance(actual.end, solution.reached) > positionTolerance || distance(actual.joint, solution.middle) > positionTolerance) {
-      throw new Error('関節のつながりを保てないため、手足を動かせません。');
-    }
-  }
-  return { trialPose: next.trialPose, ikBends: next.ikBends, solution, world: finalWorld };
 }

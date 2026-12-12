@@ -19,6 +19,11 @@ h2 { font-size: 15px; margin: 0 0 8px; }
 .modes { margin-left: auto; }
 .modes [aria-pressed="true"] { background: #dceef4; border-color: #19738e; font-weight: 650; }
 #bone-tree { display: grid; gap: 3px; margin-bottom: 12px; }
+#pose-thumbnail-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; max-height: 260px; overflow: auto; }
+#pose-thumbnail-list button { min-width: 0; overflow-wrap: anywhere; }
+#pose-thumbnail-list button[aria-pressed="true"] { background: #dceef4; border-color: #19738e; }
+.pose-thumbnail { display: grid; place-items: center; height: 70px; background: #eaf0f5; }
+.pose-thumbnail img { max-width: 100%; max-height: 70px; }
 #bone-tree button { text-align: left; overflow-wrap: anywhere; }
 #bone-tree button[aria-pressed="true"] { background: #dceef4; border-color: #19738e; }
 #binding-parts { max-height: 190px; overflow: auto; }

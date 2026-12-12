@@ -7,6 +7,8 @@ import { fitHumanTemplate, fitLandmarks, humanTemplateLinks } from '../../phase4
 import { bendDirection, chainPoints, ikChains, poseWithIk } from '../../phase5/ik.mjs';
 import { limitedRotation, validLimit, withinLimit } from '../../phase5/poseConstraints.mjs';
 import { changeTrialPose, distalBone, pelvisControl, reconcilePoseConstraints, resolvePose } from '../../phase5/posePins.mjs';
+import { applyExactPose, resetPoseRegion } from '../../phase5/savedPoses.mjs';
+import { createPoseLibrary } from './editorPoseLibrary.mjs';
 
 export function createEditorRig(api) {
   const el = id => document.getElementById(id);
@@ -39,6 +41,8 @@ export function createEditorRig(api) {
   const pending = () => draft !== null;
   const active = () => mode !== null;
   const usingIk = () => mode === 'pose' && el('pose-method').value === 'ik';
+  const library = createPoseLibrary({ ...api, edit, selected: () => selected,
+    canEdit: () => mode === 'pose' && !api.busy() && !draft && !fitting });
 
   function graphFor(bones) {
     if (bones !== cachedBones) {
@@ -126,6 +130,7 @@ export function createEditorRig(api) {
   }
 
   el('pose-method').onchange = () => {
+    library.cancelPreview(false);
     ikHover = null;
     api.refresh();
   };
@@ -169,6 +174,7 @@ export function createEditorRig(api) {
   function exit() {
     if (draft || fitting || api.busy()) return false;
     mode = null;
+    library.cancelPreview(false);
     hovered = null;
     pendingPoints = null;
     return true;
@@ -176,6 +182,7 @@ export function createEditorRig(api) {
   for (const button of buttons) button.onclick = () => {
     if (api.busy() || draft || fitting || !api.enter()) return;
     mode = button.dataset.rigMode;
+    if (mode !== 'pose') library.cancelPreview(false);
     pendingPoints = null;
     const state = present();
     selected = selectedBone()?.id ?? api.selectedPart()?.boneId ?? state.bones?.[0]?.id ?? null;
@@ -192,6 +199,7 @@ export function createEditorRig(api) {
       button.disabled = disabled;
     }
     el('bone-tools-left').hidden = el('rig-tools').hidden = !active();
+    library.refresh(mode === 'pose');
     if (!active()) return;
     el('rig-mode-title').textContent = mode === 'bones' ? 'ボーン編集・初期姿勢' : 'ポーズ編集・試験姿勢';
     el('rig-tools').inert = disabled;
@@ -322,6 +330,10 @@ export function createEditorRig(api) {
 
   function rigState(state) {
     if (!active()) return { state, tool: null };
+    if (mode === 'pose') {
+      const preview = library.previewFrame(state);
+      if (preview) return { state: preview, tool: { mode: 'pose-preview' } };
+    }
     let posed = fitting?.preview ? { ...state, ...fitting.preview } : state;
     if (draft?.state) posed = draft.state;
     const bones = posed.bones ?? empty, graph = graphFor(bones), rest = cachedRest;
@@ -465,6 +477,7 @@ export function createEditorRig(api) {
   }
 
   function start(point, zoom, _time, screenScale = [zoom, zoom]) {
+    if (library.previewing()) return false;
     if (fitting) {
       if (!fitLandmarks[fitting.points.length]) return false;
       const current = present(), original = api.project().assets[current.original.assetId];
@@ -577,6 +590,7 @@ export function createEditorRig(api) {
   }
 
   function hover(point, zoom, screenScale = [zoom, zoom]) {
+    if (library.previewing()) return '';
     if (usingIk() && !draft) {
       const hit = point && hitIk(point, screenScale);
       if ((hit?.key ?? null) !== ikHover) { ikHover = hit?.key ?? null; api.draw(); }
@@ -991,6 +1005,7 @@ export function createEditorRig(api) {
     if (!pending() && !api.busy()) api.update(state => { delete state.rigReference; });
   };
   function key(event) {
+    if (library.previewing()) return false;
     const direction = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[event.key];
     if (!direction || event.ctrlKey || event.metaKey || event.altKey) return false;
     const distance = event.shiftKey ? 10 : 1;
@@ -1011,21 +1026,8 @@ export function createEditorRig(api) {
   }
   el('show-bones').onchange = event => edit(state => { state.showBones = event.target.checked; });
   el('bone-opacity').onchange = event => edit(state => { state.boneOpacity = event.target.valueAsNumber / 100; });
-  el('reset-bone-pose').onclick = () => edit(state => {
-    const bone = selectedBone();
-    if (!bone || bone.locked) return;
-    state.trialPose = state.trialPose.filter(item => item.boneId !== selected);
-    if (!withinLimit(0, state.poseLimits?.[bone.id])) throw new Error('初期姿勢はこのボーンの回転範囲外です。');
-    checkFk(state, selected);
-  });
-  el('reset-pose').onclick = () => edit(state => {
-    state.trialPose = [];
-    delete state.ikBends;
-    if (state.ikPins || state.poseLimits) {
-      const all = ikFor(present());
-      applyIk(state, resolvePose(state, ikGeometry, all, posedWorld(ikGeometry, present())));
-    }
-  });
+  el('reset-bone-pose').onclick = () => edit(state => applyExactPose(state, resetPoseRegion(state, 'bone', selected)));
+  el('reset-pose').onclick = () => edit(state => applyExactPose(state, resetPoseRegion(state, 'all')));
   el('unbound-only').onchange = refresh;
   function assign(id) {
     const activePart = api.selectedPart();
@@ -1039,6 +1041,7 @@ export function createEditorRig(api) {
   el('bind-parts').onclick = () => { if (selected) assign(selected); };
   el('unbind-parts').onclick = () => assign(null);
   return { active, pending, fittingTemplate, cancelTemplateFit, refresh, exit, rigState, showPart, start, move, end, hover, key, snapModifier, cancelPointPick,
+    cancelPosePreview: library.cancelPreview,
     showNewSkeleton(id) {
       mode = 'bones';
       selected = id;
@@ -1046,6 +1049,7 @@ export function createEditorRig(api) {
       if (midpointSource() === 'auto') el('joint-midpoint').value = 'off';
     },
     reset() {
+      library.reset();
       mode = selected = draft = fitting = null;
       el('pose-method').value = 'fk';
       el('pose-limits').open = false;

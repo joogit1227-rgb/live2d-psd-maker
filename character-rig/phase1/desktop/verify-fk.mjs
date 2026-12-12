@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { createServer } from 'vite';
@@ -409,17 +409,38 @@ async function verifyIk(page) {
     precision: process.argv.includes('--ik-p1') };
 }
 
-async function measureIk(page, scenario = 'single') {
+async function seedPoseLibrary(page, count) {
+  return page.evaluate(async ({ paths, count }) => {
+    const [projectOps, poses] = await Promise.all(paths.map(path => import(path)));
+    const directory = await navigator.storage.getDirectory();
+    const handle = await directory.getFileHandle('fk.rigproject');
+    const previous = await projectOps.parseProject(await handle.getFile());
+    const state = previous.present, key = await poses.identifyPoseRig(state);
+    const revisions = {};
+    for (let i = 0; i < count; i++) {
+      const bone = state.bones.find(item => item.roleId === 'forearm.left');
+      const trialPose = [{ boneId: bone.id, rotationDeg: i % 39 + 1 }];
+      revisions['revision-' + i] = poses.snapshotPose({ ...state, trialPose }, key, '試験ポーズ ' + (i + 1));
+    }
+    const next = projectOps.editProject(previous, state => { state.savedPoses = Object.keys(revisions); }, [], {}, revisions);
+    const file = projectOps.serializeProject(next);
+    await projectOps.writeProject(handle, file);
+    return { bytes: file.size, records: Object.keys(next.savedPoseRecords).length };
+  }, { paths: [source('../../phase2a/project.mjs'), source('../../phase5/savedPoses.mjs')], count });
+}
+
+async function measureIk(page, scenario = 'single', libraryCount = 0) {
   const results = [];
   const canvas = page.locator('canvas');
   const status = text => page.waitForFunction(value => document.querySelector('#status').textContent.includes(value), text);
   for (const [size, count, boneCount] of [[1024, 30, 20], [2048, 50, 40]]) {
     const fixture = await seedIkProject(page, size, count, boneCount);
+    if (libraryCount) await seedPoseLibrary(page, libraryCount);
     await page.locator('#open').click();
     await status('プロジェクトを開きました');
     await page.locator('#fit').click();
     await page.locator('[data-rig-mode="pose"]').click();
-    let setupHistory = 1;
+    let setupHistory = libraryCount ? 2 : 1;
     if (scenario === 'limits') {
       await page.locator('#bone-tree').getByRole('button', { name: '左前腕', exact: true }).click();
       await page.locator('#pose-limits summary').click();
@@ -430,6 +451,7 @@ async function measureIk(page, scenario = 'single') {
       setupHistory++;
     }
     await page.locator('#pose-method').selectOption('ik');
+    if (libraryCount) await page.locator('#pose-library > summary').click();
     const waist = ['both', 'four', 'blocked'].includes(scenario);
     if (waist) {
       await page.locator('#ik-contact-both').click();
@@ -507,7 +529,7 @@ async function measureIk(page, scenario = 'single') {
       return project.past.length;
     });
     assert.equal(history, setupHistory + 1);
-    results.push({ scenario, size, count, boneCount, ...measurements, dragHistoryEntries: history - setupHistory });
+    results.push({ scenario, size, count, boneCount, libraryCount, ...measurements, dragHistoryEntries: history - setupHistory });
   }
   return results;
 }
@@ -1486,6 +1508,208 @@ async function verifyAutomaticFitting(paths, expectPartial = false) {
   return { valid: results, blankRejected: true, ...(expectPartial ? {} : { recoveredWrist, missingWristKeptFeet }) };
 }
 
+async function verifyPoseLibrary(page) {
+  const $ = id => page.locator('#' + id);
+  const mode = value => page.locator('[data-rig-mode="' + value + '"]').click();
+  const saved = async () => {
+    await $('save').click();
+    await page.waitForFunction(() => !document.querySelector('#save').disabled &&
+      document.querySelector('#status').textContent.includes('保存しました'));
+    return page.evaluate(async () => {
+      const dir = await navigator.storage.getDirectory();
+      const file = await (await dir.getFileHandle('fk.rigproject')).getFile();
+      return JSON.parse(await file.text());
+    });
+  };
+  const exportPose = async name => {
+    const pending = page.waitForEvent('download');
+    await $('export').click();
+    await (await pending).saveAs(out('phase5c-' + name + '.rigpreview'));
+  };
+  const status = text => page.waitForFunction(value => document.querySelector('#status').textContent.includes(value), text);
+  const options = $('pose-saved-list').locator('option');
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await seedIkProject(page, 480, 4, 20, 600);
+  await $('open').click();
+  await status('プロジェクトを開きました');
+  await mode('pose');
+  await exportPose('initial');
+  await $('bone-tree').getByRole('button', { name: '左前腕', exact: true }).click();
+  const angle = $('pose-fields').locator('input[name="rotationDeg"]');
+  await angle.fill('35');
+  await angle.blur();
+  const source = await saved();
+  await $('pose-library').locator(':scope > summary').click();
+  await $('pose-name').fill('試験ポーズ');
+  await $('pose-save-current').click();
+  await options.first().waitFor({ state: 'attached', timeout: 5000 }).catch(async error => {
+    throw new Error(JSON.stringify({ status: await $('status').textContent(), errors }), { cause: error });
+  });
+  const first = await saved();
+  const version = first.present.savedPoses[0];
+  assert.deepEqual(first.savedPoseRecords[version].trialPose, source.present.trialPose);
+  await angle.fill('10');
+  await angle.blur();
+  const different = await saved();
+  await $('pose-apply-saved').click();
+  assert.deepEqual((await saved()).present.trialPose, source.present.trialPose);
+  await $('undo').click();
+  assert.deepEqual((await saved()).present.trialPose, different.present.trialPose);
+  await $('redo').click();
+  await exportPose('saved');
+  await $('pose-copy-limb').click();
+  const copied = await saved();
+  assert.ok(copied.present.trialPose.some(item => item.rotationDeg === -35));
+  assert.ok(copied.present.trialPose.some(item => item.rotationDeg === 35));
+  await exportPose('copy');
+  await $('pose-mirror').click();
+  await $('pose-mirror').click();
+  assert.deepEqual((await saved()).present.trialPose, copied.present.trialPose);
+  await $('pose-reset-region').selectOption('leftArm');
+  await $('pose-reset-region-button').click();
+  assert.equal((await saved()).present.trialPose.length, 1);
+  await $('pose-mirror').click();
+  await exportPose('mirror');
+  await $('pose-manage').locator('summary').click();
+  await $('pose-duplicate').click();
+  assert.equal((await saved()).present.savedPoses.length, 2);
+  await $('pose-name').fill('変更済み');
+  await $('pose-rename').click();
+  const renamed = await saved();
+  assert.equal(renamed.savedPoseRecords[renamed.present.savedPoses[1]].name, '変更済み');
+  await $('pose-overwrite').click();
+  await $('pose-confirm-action').click();
+  const overwritten = await saved();
+  assert.deepEqual(overwritten.savedPoseRecords[overwritten.present.savedPoses[1]].trialPose, overwritten.present.trialPose);
+  await $('pose-delete').click();
+  await $('pose-confirm').getByRole('button', { name: 'キャンセル' }).click();
+  assert.equal((await saved()).present.savedPoses.length, 2);
+  await $('pose-delete').click();
+  await $('pose-confirm-action').click();
+  assert.equal((await saved()).present.savedPoses.length, 1);
+  await $('undo').click();
+  const restored = await saved();
+  assert.equal(restored.present.savedPoses.length, 2);
+  await $('open').click();
+  await status('プロジェクトを開きました');
+  await mode('pose');
+  assert.deepEqual((await saved()).present, restored.present);
+  const p1 = process.argv.includes('--pose-library-p1');
+  if (p1) {
+    await $('pose-library').locator(':scope > summary').click();
+    await $('pose-saved-list').selectOption(restored.present.savedPoses[0]);
+    const artwork = page.locator('canvas');
+    const before = await artwork.screenshot();
+    await $('pose-preview').click();
+    await $('pose-preview-state').waitFor();
+    assert.ok(!before.equals(await artwork.screenshot()));
+    await page.keyboard.press('Escape');
+    assert.ok(before.equals(await artwork.screenshot()));
+    assert.deepEqual((await saved()).present, restored.present);
+    await $('pose-preview').click();
+    await $('pose-preview-state').waitFor();
+    await $('pose-method').selectOption('ik');
+    assert.equal(await $('pose-preview-state').isHidden(), true);
+    await $('pose-method').selectOption('fk');
+    await $('pose-thumbnails').locator('summary').click();
+    await $('pose-thumbnail-list').locator('img').first().waitFor({ timeout: 5000 });
+    assert.ok(await $('pose-thumbnail-list').locator('img').first().evaluate(img => img.decode().then(() =>
+      img.naturalWidth > 0 && img.naturalHeight > 0 && Math.max(img.naturalWidth, img.naturalHeight) <= 193)));
+    await page.screenshot({ path: out('phase5c-library.png') });
+    await $('pose-manage').locator('summary').click();
+    await $('pose-search').fill('変更済み');
+    assert.equal(await options.count(), 1);
+    await $('pose-search').clear();
+    await $('pose-saved-list').selectOption(restored.present.savedPoses[0]);
+    const download = page.waitForEvent('download');
+    await $('pose-export-json').click();
+    await $('pose-json-file').setInputFiles({ name: 'test.rigpose.json', mimeType: 'application/json',
+      buffer: await readFile(await (await download).path()) });
+    await page.waitForFunction(() => document.querySelector('#pose-saved-list').options.length === 3);
+    const imported = await saved();
+    assert.equal(imported.present.savedPoses.length, 3);
+    assert.deepEqual(imported.present.trialPose, restored.present.trialPose);
+    await $('pose-json-file').setInputFiles({ name: 'broken.json', mimeType: 'application/json', buffer: Buffer.from('{') });
+    await status('ポーズのJSONを読み込めません');
+    assert.deepEqual((await saved()).present, imported.present);
+    await $('pose-presets').locator('summary').click();
+    await $('pose-preset-list').selectOption('squat');
+    await $('pose-preview-preset').click();
+    await $('pose-preview-state').waitFor();
+    await $('pose-preview-preset').click();
+    assert.deepEqual((await saved()).present, imported.present);
+    await $('pose-apply-preset').click();
+    assert.ok((await saved()).present.trialPose.some(item => item.dy > 0));
+    await exportPose('root');
+    await $('pose-preset-list').selectOption('t');
+    await $('pose-apply-preset').click();
+    await exportPose('preset');
+    await $('pose-save-preset').click();
+    assert.equal((await saved()).present.savedPoses.length, 4);
+    await $('pose-method').selectOption('ik');
+    await $('ik-chain').selectOption('leftArm');
+    await $('ik-pin-position').click();
+    const pinned = await saved();
+    assert.ok(pinned.present.ikPins.leftArm);
+    await $('pose-saved-list').selectOption(restored.present.savedPoses[0]);
+    await $('pose-apply-saved').click();
+    await status('位置を保てません');
+    assert.deepEqual((await saved()).present, pinned.present);
+    await $('pose-release-apply').click();
+    await $('pose-confirm-action').click();
+    const released = await saved();
+    assert.equal(released.present.ikPins, undefined);
+    assert.deepEqual(released.present.trialPose, source.present.trialPose);
+    await $('undo').click();
+    assert.deepEqual((await saved()).present, pinned.present);
+  }
+  assert.deepEqual(errors, []);
+  return { saved: true, copy: true, mirrorTwice: true, reset: true, renameDuplicateOverwriteDelete: true,
+    undoRedoAndReload: true, p1 };
+}
+
+async function measurePoseLibrary(page, count) {
+  await seedIkProject(page, 2048, 50, 20);
+  const seeded = await seedPoseLibrary(page, count);
+  const start = await page.evaluate(() => performance.now());
+  await page.locator('#open').click();
+  await page.waitForFunction(() => document.querySelector('#status').textContent.includes('プロジェクトを開きました'));
+  const loaded = await page.evaluate(() => performance.now());
+  await page.locator('[data-rig-mode="pose"]').click();
+  const listStart = await page.evaluate(() => performance.now());
+  await page.locator('#pose-library > summary').click();
+  await page.waitForFunction(count => document.querySelector('#pose-saved-list').options.length === count, count);
+  const listed = await page.evaluate(() => performance.now());
+  await page.locator('#pose-apply-saved:enabled').waitFor();
+  const timings = await page.evaluate(async () => {
+    const elapsed = {};
+    for (const [name, id] of [['apply', 'pose-apply-saved'], ['copy', 'pose-copy-limb'],
+      ['mirror', 'pose-mirror'], ['reset', 'pose-reset-region-button']]) {
+      if (name === 'reset') document.querySelector('#pose-reset-region').value = 'all';
+      const start = performance.now();
+      document.getElementById(id).click();
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      elapsed[name] = performance.now() - start;
+    }
+    return elapsed;
+  });
+  const started = await page.evaluate(() => performance.now());
+  await page.locator('#pose-thumbnails > summary').click();
+  await page.locator('#pose-thumbnail-list img').first().waitFor({ timeout: 5000 });
+  const firstImage = await page.evaluate(() => performance.now());
+  await page.locator('#save').click();
+  await page.waitForFunction(() => !document.querySelector('#save').disabled &&
+    document.querySelector('#status').textContent.includes('保存しました'));
+  const savedBytes = await page.evaluate(async () => {
+    const dir = await navigator.storage.getDirectory();
+    return (await (await dir.getFileHandle('fk.rigproject')).getFile()).size;
+  });
+  assert.equal(await page.locator('#status').textContent(), 'プロジェクトを保存しました。');
+  return { count, ...seeded, loadMs: loaded - start, listMs: listed - listStart,
+    firstThumbnailMs: firstImage - started, actionToPaintMs: timings, savedBytes };
+}
+
 try {
   await server.listen(0);
   browser = await chromium.launch({ channel: 'chrome' });
@@ -1505,7 +1729,19 @@ try {
     const page = await setup();
     const joints = process.argv.includes('--joints');
     const reference = process.argv.includes('--reference');
-    if (process.argv.includes('--ik-pins') || process.argv.includes('--ik-pins-p1')) {
+    if (process.argv.includes('--phase5c-performance')) {
+      const list = [];
+      for (const count of [10, 50, 100]) {
+        const sample = await setup();
+        try { list.push(await measurePoseLibrary(sample, count)); }
+        finally { await sample.close(); }
+      }
+      result = { list, ikWith100: await measureIk(page, 'single', 100) };
+      report = 'phase5c-performance.json';
+    } else if (process.argv.includes('--pose-library') || process.argv.includes('--pose-library-p1')) {
+      result = await verifyPoseLibrary(page);
+      report = 'phase5c-chrome.json';
+    } else if (process.argv.includes('--ik-pins') || process.argv.includes('--ik-pins-p1')) {
       result = await verifyPins(page);
       report = 'phase5b-chrome.json';
     } else if (process.argv.includes('--phase5b-performance')) {

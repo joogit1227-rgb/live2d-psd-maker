@@ -279,6 +279,11 @@ function shiftLayer(direction) {
 async function init() {
   rig = createEditorRig({
     project: () => project, selectedPart, update, refresh, draw, status, busy: () => busy,
+    download, thumbnail: frame => canvas.poseThumbnail(frame),
+    updateLibrary(change) {
+      const records = { ...project.savedPoseRecords };
+      adopt(editProject(project, state => Object.assign(records, change(state)), [], {}, records));
+    },
     enter() {
       if (tools.pending()) { status('編集中の操作を適用するか取り消してください。'); return false; }
       tools.reset();
@@ -483,6 +488,7 @@ async function init() {
     }
     if (rig.pending()) return;
     if (event.key === 'Escape' && rig.cancelPointPick()) { event.preventDefault(); return; }
+    if (event.key === 'Escape' && rig.cancelPosePreview()) { event.preventDefault(); return; }
     if (tools.key(event)) { event.preventDefault(); return; }
     if (event.target.closest?.('input,select,textarea,[contenteditable]')) return;
     if (rig.key(event)) { event.preventDefault(); return; }

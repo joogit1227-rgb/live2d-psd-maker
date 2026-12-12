@@ -190,6 +190,70 @@
           <button id="reset-bone-pose" type="button">選択ボーンを戻す</button>
         </form>
         <div id="pose-actions" class="actions" hidden><button id="reset-pose">試験ポーズをリセット</button></div>
+        <details id="pose-library" hidden>
+          <summary>ポーズ管理</summary>
+          <label>ポーズの名前 <input id="pose-name" type="text" maxlength="120" autocomplete="off"></label>
+          <div class="actions">
+            <button id="pose-save-current" type="button">現在のポーズを保存</button>
+          </div>
+          <label>保存したポーズ <select id="pose-saved-list" size="4"></select></label>
+          <p id="pose-library-status" aria-live="polite" hidden></p>
+          <p id="pose-preview-state" aria-live="polite" hidden></p>
+          <div class="actions">
+            <button id="pose-apply-saved" type="button">適用</button>
+            <button id="pose-preview" type="button" aria-pressed="false">プレビュー</button>
+          </div>
+          <details id="pose-manage">
+            <summary>保存したポーズの整理</summary>
+            <label>名前で絞り込む <input id="pose-search" type="search" autocomplete="off"></label>
+            <div class="actions">
+              <button id="pose-rename" type="button">名前を変更</button>
+              <button id="pose-duplicate" type="button">複製</button>
+              <button id="pose-overwrite" type="button">現在の姿勢で上書き</button>
+              <button id="pose-delete" type="button">削除</button>
+              <button id="pose-release-apply" type="button">固定を解除して適用</button>
+              <button id="pose-export-json" type="button">JSONに書き出す</button>
+              <button id="pose-import-json" type="button">JSONを読み込む</button>
+              <input id="pose-json-file" type="file" accept=".json,application/json" hidden>
+            </div>
+          </details>
+          <details id="pose-thumbnails">
+            <summary>画像で選ぶ</summary>
+            <div id="pose-thumbnail-list"></div>
+          </details>
+          <details id="pose-presets">
+            <summary>用意されたポーズ</summary>
+            <label>ポーズ <select id="pose-preset-list"></select></label>
+            <div class="actions">
+              <button id="pose-preview-preset" type="button">プレビュー</button>
+              <button id="pose-apply-preset" type="button">適用</button>
+              <button id="pose-save-preset" type="button">複製して保存</button>
+            </div>
+          </details>
+          <div class="actions">
+            <button id="pose-mirror" type="button">全身ポーズを左右反転</button>
+          </div>
+          <label>反対側へコピーする部位
+            <select id="pose-copy-region">
+              <option value="leftArm">左腕から右腕</option>
+              <option value="rightArm">右腕から左腕</option>
+              <option value="leftLeg">左脚から右脚</option>
+              <option value="rightLeg">右脚から左脚</option>
+            </select>
+          </label>
+          <button id="pose-copy-limb" type="button">反対側へコピー</button>
+          <label>初期姿勢に戻す範囲
+            <select id="pose-reset-region">
+              <option value="bone">選択中のボーン</option>
+              <option value="leftArm">左腕</option><option value="rightArm">右腕</option>
+              <option value="leftLeg">左脚</option><option value="rightLeg">右脚</option>
+              <option value="arms">両腕</option><option value="legs">両脚</option>
+              <option value="upper">上半身</option><option value="lower">下半身</option>
+              <option value="all">全身</option><option value="root">ルートの位置</option>
+            </select>
+          </label>
+          <button id="pose-reset-region-button" type="button">選んだ範囲を戻す</button>
+        </details>
         <details id="pose-limits" hidden>
           <summary>ボーンの回転範囲</summary>
           <p id="pose-limit-name"></p>
@@ -297,6 +361,15 @@
       <h2>未保存の変更があります</h2>
       <p>続ける前に、現在のプロジェクトを保存できます。</p>
       <div class="actions"><button value="save">保存</button><button value="discard">変更を破棄</button><button value="cancel" autofocus>キャンセル</button></div>
+    </form>
+  </dialog>
+  <dialog id="pose-confirm">
+    <form method="dialog">
+      <p id="pose-confirm-text"></p>
+      <div class="actions">
+        <button value="cancel" autofocus>キャンセル</button>
+        <button id="pose-confirm-action" value="confirm">実行</button>
+      </div>
     </form>
   </dialog>
   <script type="module" src="./editor.mjs"></script>

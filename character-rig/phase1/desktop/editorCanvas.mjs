@@ -1,4 +1,4 @@
-import { Application, Container, Graphics, Sprite, Texture, TilingSprite } from 'pixi.js';
+import { Application, Container, Graphics, Rectangle, Sprite, Texture, TilingSprite } from 'pixi.js';
 import { imagePoint, imageTransform } from './scene.mjs';
 import { placeSprite } from './spritePlacement.mjs';
 import { base64ToBytes, decodeImage } from '../../phase2a/project.mjs';
@@ -354,6 +354,27 @@ export async function createEditorCanvas(viewport, callbacks) {
     if (measure) app.canvas.dataset.renderMs = performance.now() - started;
   }
 
+  function poseThumbnail(frame) {
+    const target = new Container(), { width, height } = frame.canvas;
+    try {
+      for (const part of frame.parts) {
+        const entry = textures.get(part.assetId);
+        if (!entry || !part.visible || part.opacity <= 0) continue;
+        const cropped = masked(part, entry);
+        const sprite = new Sprite(cropped.texture);
+        sprite.blendMode = part.blend ?? 'normal';
+        const transform = imageTransform(cropped.rect ? croppedPlacement(part, cropped.rect) : part);
+        placeSprite(sprite, { ...transform, opacity: part.opacity });
+        target.addChild(sprite);
+      }
+      const result = app.renderer.extract.canvas({ target, frame: new Rectangle(0, 0, width, height),
+        resolution: Math.min(1, 192 / Math.max(width, height)), clearColor: [0, 0, 0, 0] });
+      return result.toDataURL('image/png');
+    } finally {
+      target.destroy({ children: true });
+    }
+  }
+
   function center(nextZoom) {
     if (!state) return;
     zoom = nextZoom;
@@ -495,6 +516,6 @@ export async function createEditorCanvas(viewport, callbacks) {
     for (const { texture } of maskedTextures.values()) texture.destroy(true);
     maskedTextures.clear();
   }
-  return { prepare, render, fit, cancelTool, clearMasks, sourceImage: id => textures.get(id)?.image,
+  return { prepare, render, fit, cancelTool, clearMasks, poseThumbnail, sourceImage: id => textures.get(id)?.image,
     actual: () => center(1) };
 }
