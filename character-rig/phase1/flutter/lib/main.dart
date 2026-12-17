@@ -35,6 +35,7 @@ class Preview extends StatefulWidget {
 
 class _PreviewState extends State<Preview> {
   final _images = <String, ui.Image>{};
+  final _meshShaders = <String, ui.ImageShader>{};
   late final Future<({Scene scene, List<Json> samples})> _fixtureData = _load();
   SceneInput? _input;
   String? _selectedBone;
@@ -43,16 +44,22 @@ class _PreviewState extends State<Preview> {
   Ticker? _benchmarkTicker;
   Timer? _benchmarkReport;
   TimingsCallback? _recordTimings;
+  final _benchmarkEvaluations = <double>[];
 
   void _startBenchmark(Scene scene) {
     final bones = objects(scene.character['bones']);
     final timestamps = <int>[];
+    final buildTimes = <double>[], rasterTimes = <double>[];
     final record = (List<ui.FrameTiming> timings) {
       timestamps.addAll(
         timings.map(
           (frame) => frame.timestampInMicroseconds(ui.FramePhase.vsyncStart),
         ),
       );
+      for (final frame in timings) {
+        buildTimes.add(frame.buildDuration.inMicroseconds / 1000);
+        rasterTimes.add(frame.rasterDuration.inMicroseconds / 1000);
+      }
     };
     _recordTimings = record;
     WidgetsBinding.instance.addTimingsCallback(record);
@@ -69,11 +76,14 @@ class _PreviewState extends State<Preview> {
           ];
           if (intervals.isEmpty) return;
           final total = intervals.reduce((a, b) => a + b);
-          intervals.sort();
-          double percentile(double fraction) =>
-              intervals[(fraction * intervals.length).ceil() - 1];
+          double percentile(List<double> values, double fraction) {
+            if (values.isEmpty) return 0;
+            values.sort();
+            return values[(fraction * values.length).ceil() - 1];
+          }
+
           debugPrint(
-            'RIG_FK_BENCH ${jsonEncode({'bones': bones.length, 'parts': objects(scene.character['parts']).length, 'frames': intervals.length, 'fps': 1000 * intervals.length / total, 'p50Ms': percentile(.50), 'p95Ms': percentile(.95), 'p99Ms': percentile(.99)})}',
+            'RIG_FK_BENCH ${jsonEncode({'bones': bones.length, 'parts': objects(scene.character['parts']).length, 'frames': intervals.length, 'fps': 1000 * intervals.length / total, 'p50Ms': percentile(intervals, .50), 'p95Ms': percentile(intervals, .95), 'p99Ms': percentile(intervals, .99), 'evaluationP95Ms': percentile(_benchmarkEvaluations, .95), 'buildP95Ms': percentile(buildTimes, .95), 'rasterP95Ms': percentile(rasterTimes, .95)})}',
           );
         });
         return;
@@ -137,6 +147,9 @@ class _PreviewState extends State<Preview> {
     _benchmarkReport?.cancel();
     final record = _recordTimings;
     if (record != null) WidgetsBinding.instance.removeTimingsCallback(record);
+    for (final shader in _meshShaders.values) {
+      shader.dispose();
+    }
     for (final image in _images.values) {
       image.dispose();
     }
@@ -164,7 +177,13 @@ class _PreviewState extends State<Preview> {
                 (data.samples.isEmpty
                     ? null
                     : SceneInput.fromJson(data.samples.first['input'] as Json));
+            final stopwatch = _benchmarkTicker?.isActive == true
+                ? (Stopwatch()..start())
+                : null;
             final frame = data.scene.evaluate(input, _fkPose);
+            if (stopwatch != null) {
+              _benchmarkEvaluations.add(stopwatch.elapsedMicroseconds / 1000);
+            }
             final canvas = data.scene.character['canvas'] as Json;
             return ListView(
               padding: const EdgeInsets.all(20),
@@ -187,6 +206,7 @@ class _PreviewState extends State<Preview> {
                                 number(canvas['width']),
                                 number(canvas['height']),
                                 useMesh: _useMesh,
+                                meshShaders: _meshShaders,
                               ),
                               child: const SizedBox.expand(),
                             ),
@@ -359,10 +379,12 @@ class RigPainter extends CustomPainter {
     this.width,
     this.height, {
     required this.useMesh,
+    this.meshShaders,
   });
 
   final List<PartDraw> draws;
   final Map<String, ui.Image> images;
+  final Map<String, ui.ImageShader>? meshShaders;
   final double width;
   final double height;
   final bool useMesh;
@@ -395,32 +417,47 @@ class RigPainter extends CustomPainter {
         canvas.restore();
         continue;
       }
+      final vertices = Float32List(mesh.positions.length * 2);
+      final textureCoordinates = Float32List(vertices.length);
+      var left = double.infinity, top = double.infinity;
+      var right = double.negativeInfinity, bottom = double.negativeInfinity;
+      for (final (i, point) in mesh.positions.indexed) {
+        vertices[i * 2] = point.x;
+        vertices[i * 2 + 1] = point.y;
+        textureCoordinates[i * 2] = mesh.uvs[i].x * image.width;
+        textureCoordinates[i * 2 + 1] = mesh.uvs[i].y * image.height;
+        left = math.min(left, point.x);
+        right = math.max(right, point.x);
+        top = math.min(top, point.y);
+        bottom = math.max(bottom, point.y);
+      }
       if (part.opacity < 1) {
         canvas.saveLayer(
-          null,
+          Rect.fromLTRB(left, top, right, bottom).inflate(1),
           Paint()..color = Color.fromRGBO(255, 255, 255, part.opacity),
         );
       }
-      final shader = ui.ImageShader(
+      ui.ImageShader createShader() => ui.ImageShader(
         image,
         TileMode.clamp,
         TileMode.clamp,
         _identity,
         filterQuality: FilterQuality.none,
       );
+      final shader =
+          meshShaders?.putIfAbsent(part.assetId, createShader) ??
+          createShader();
       canvas.drawVertices(
-        ui.Vertices(
+        ui.Vertices.raw(
           ui.VertexMode.triangles,
-          mesh.positions.map((point) => Offset(point.x, point.y)).toList(),
-          textureCoordinates: mesh.uvs
-              .map((uv) => Offset(uv.x * image.width, uv.y * image.height))
-              .toList(),
-          indices: mesh.indices,
+          vertices,
+          textureCoordinates: textureCoordinates,
+          indices: Uint16List.fromList(mesh.indices),
         ),
         BlendMode.srcOver,
         Paint()..shader = shader,
       );
-      shader.dispose();
+      if (meshShaders == null) shader.dispose();
       if (part.opacity < 1) canvas.restore();
     }
     canvas.restore();

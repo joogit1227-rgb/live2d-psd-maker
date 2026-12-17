@@ -6,6 +6,7 @@ import { evaluateBones, identity, transformPartBetween, validateRigState } from 
 import { pruneIkBends, validateIkBends } from '../phase5/ik.mjs';
 import { reconcilePoseConstraints, validatePoseConstraints } from '../phase5/posePins.mjs';
 import { retainSavedPoses, verifyPoseLibrary } from '../phase5/savedPoses.mjs';
+import { retainProjectMeshes, verifyMeshHistorySize, verifyMeshReferences, verifyProjectMeshes } from '../phase6/projectMeshes.mjs';
 
 export const projectKind = 'character-rig-project';
 export const runtimeKind = 'character-rig-preview';
@@ -116,7 +117,8 @@ function usedAssets(project) {
   return ids;
 }
 
-export function editProject(project, edit, additions = [], maskAdditions = {}, poseRecords = project.savedPoseRecords) {
+export function editProject(project, edit, additions = [], maskAdditions = {}, poseRecords = project.savedPoseRecords,
+    meshRecords = project.meshRecords) {
   const present = structuredClone(project.present);
   edit(present);
   pruneIkBends(present);
@@ -127,6 +129,9 @@ export function editProject(project, edit, additions = [], maskAdditions = {}, p
   const assets = { ...project.assets, ...Object.fromEntries(additions.map(asset => [asset.id, asset])) };
   next.assets = Object.fromEntries([...usedAssets(next)].map(id => [id, assets[id]]));
   const rigVersion = present.bones !== undefined || present.rigReference !== undefined;
+  verifyMeshReferences(present, meshRecords ?? {}, project.version === 3 || rigVersion ? 3 : project.version);
+  retainProjectMeshes(next, meshRecords);
+  verifyMeshHistorySize(next.meshRecords);
   if (project.version >= 2 || maskAdditions.masks || rigVersion) {
     next.version = project.version === 3 || rigVersion ? 3 : 2;
     const masks = { ...project.masks };
@@ -230,6 +235,9 @@ function verifyState(state, assets, masks, lineage, version) {
     if (!asset || !validPlacement(part, asset) || typeof part.name !== 'string' || !part.name.trim() ||
         typeof part.visible !== 'boolean' || typeof part.locked !== 'boolean' ||
         (part.groupId !== null && !groups.has(part.groupId))) throw new Error('パーツの参照または配置が不正です。');
+    if (['guideStatic', 'guideRigid'].some(key => part[key] !== undefined && typeof part[key] !== 'boolean')) {
+      throw new Error('パーツの作業設定が不正です。');
+    }
     if (part.cutout !== undefined) {
       const cutout = part.cutout;
       if (!cutout || !masks || !Object.hasOwn(masks, cutout.maskId) || masks[cutout.maskId].assetId !== part.assetId ||
@@ -303,6 +311,7 @@ export function verifyProjectStructure(project) {
     for (const part of state.parts) if (part.cutout) refs.add(part.cutout.maskId);
   }
   if (Object.keys(project.masks ?? {}).some(id => !refs.has(id))) throw new Error('未参照のマスクがあります。');
+  verifyProjectMeshes(project);
   const visited = new Set();
   for (const start of lineage.keys()) {
     const chain = new Set();
@@ -360,12 +369,17 @@ export function runtimeCharacter(project, assets) {
       ? part : transformPartBetween(part, rest.get(part.boneId), identity);
     return { id, assetId, visible, opacity, x, y, pivotX, pivotY, transform, drawOrder, boneId: part.boneId ?? null };
   });
+  const meshes = parts.filter(part => part.meshId).map(part => {
+    const { id, partId, vertices, triangles } = project.meshRecords[part.meshId];
+    return { id, partId, vertices, triangles };
+  });
   return {
     schemaVersion: 1, id: project.id, canvas,
-    requiredFeatures: [...(parts.length ? ['parts', 'partTransforms'] : []), ...(hasBones ? ['bones', 'rigidFk'] : [])],
+    requiredFeatures: [...(parts.length ? ['parts', 'partTransforms'] : []), ...(hasBones ? ['bones', 'rigidFk'] : []),
+      ...(meshes.length ? ['meshes', 'meshFk'] : [])],
     assets, parts: mapped,
     bones: bones.map(({ name, visible, locked, ...bone }) => bone),
-    meshes: [], expressions: [], ...(hasBones ? { trialPose } : {}),
+    meshes, expressions: [], ...(hasBones ? { trialPose } : {}),
   };
 }
 
@@ -387,7 +401,9 @@ export async function exportRuntime(project, convert = webpToPng) {
   for (const part of project.present.parts) {
     const source = project.assets[part.assetId];
     const mask = maskFor(project, part);
-    const id = part.cutout?.maskId ?? source.id;
+    const fullSize = Boolean(part.meshId);
+    const maskId = part.cutout?.maskId;
+    const id = maskId ? (fullSize ? maskId + '-full' : maskId) : source.id;
     if (emitted.has(id)) {
       parts.push({ ...croppedPlacement(part, emitted.get(id)), assetId: id });
       continue;
@@ -397,7 +413,7 @@ export async function exportRuntime(project, convert = webpToPng) {
     if (mask) {
       const image = await decodeImage(bytes, source.mime);
       try {
-        const result = await exportMasked(image, mask, project.tiles, source);
+        const result = await exportMasked(image, mask, project.tiles, source, fullSize);
         bytes = new Uint8Array(await result.blob.arrayBuffer());
         rect = result.rect;
       } finally { image.close(); }

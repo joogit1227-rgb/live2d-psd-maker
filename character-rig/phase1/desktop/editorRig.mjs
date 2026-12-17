@@ -162,6 +162,7 @@ export function createEditorRig(api) {
     } catch (error) {
       api.status(error.message);
       api.refresh();
+      api.onEditError?.(error);
     }
   }
 
@@ -332,7 +333,7 @@ export function createEditorRig(api) {
     if (!active()) return { state, tool: null };
     if (mode === 'pose') {
       const preview = library.previewFrame(state);
-      if (preview) return { state: preview, tool: { mode: 'pose-preview' } };
+      if (preview) return { state: preview, meshPose: preview.meshPose, tool: { mode: 'pose-preview' } };
     }
     let posed = fitting?.preview ? { ...state, ...fitting.preview } : state;
     if (draft?.state) posed = draft.state;
@@ -369,7 +370,7 @@ export function createEditorRig(api) {
       if (chain.a) {
         const points = chainPoints(chain, world);
         ikGuide = { ...points, inner: Math.abs(chain.a.length - chain.b.length), outer: chain.a.length + chain.b.length,
-          direction: draft?.ikResult?.solution.bend ?? bendDirection(points.base, points.joint, points.end) ??
+          direction: draft?.ikResult?.solution?.bend ?? bendDirection(points.base, points.joint, points.end) ??
             posed.ikBends?.[chain.key]?.direction ?? chain.defaultBend };
       }
     }
@@ -384,7 +385,8 @@ export function createEditorRig(api) {
       ? automaticMidpointSources
         .filter(source => source !== effectiveMidpointSource(geometry) && !hiddenMidpoints.has(source))
         .map(source => jointMidpoint(geometry, source, pickedPoints)).filter(Boolean) : [];
-    return { state: { ...state, parts }, tool: { mode: 'rig', operation: mode, lines: (shown || fitting) ? lines : [], joints,
+    return { state: { ...state, parts }, meshPose: { rest, world: mode === 'pose' ? world : undefined, parts: state.parts },
+      tool: { mode: 'rig', operation: mode, lines: (shown || fitting) ? lines : [], joints,
       fitPoints: fitting?.points.filter(Boolean),
       ikHandles: drawnIk, ikSelection: ikActive ? ikSelection : null, ikHover, ikGuide, ikDragging: draft?.operation === 'ik',
       ikDrag: draft?.ikResult?.solution,
@@ -1035,7 +1037,10 @@ export function createEditorRig(api) {
     if (!ids.size) { api.status('割り当てるパーツを選択してください。'); return; }
     edit(state => {
       if (mode !== 'bones' || (id && selectedBone()?.locked)) return;
-      for (const part of state.parts) if (ids.has(part.id)) part.boneId = id;
+      for (const part of state.parts) if (ids.has(part.id)) {
+        part.boneId = id;
+        if (id) delete part.guideStatic;
+      }
     });
   }
   el('bind-parts').onclick = () => { if (selected) assign(selected); };

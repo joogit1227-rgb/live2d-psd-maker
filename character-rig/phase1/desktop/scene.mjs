@@ -1,5 +1,6 @@
 import { requireSupportedCharacter } from '../../contract/characterValidation.mjs';
 import { evaluateBones, orderBones, poseEntries } from '../../phase4/rig.mjs';
+import { prepareSkin, skinVertices } from '../../phase6/mesh.mjs';
 
 const identity = { x: 0, y: 0, angle: 0 };
 
@@ -31,6 +32,7 @@ export function imagePoint(draw, x, y) {
 export function createScene(character) {
   requireSupportedCharacter(character);
   const rigid = character.requiredFeatures.includes('rigidFk');
+  const meshFk = character.requiredFeatures.includes('meshFk');
   const graph = orderBones(character.bones, rigid);
   if (rigid) evaluateBones(graph, poseEntries(graph, character.trialPose ?? []));
   const meshes = new Map(character.meshes.map(mesh => [mesh.partId, mesh]));
@@ -45,6 +47,13 @@ export function createScene(character) {
 
   const bind = bonePoses();
   const bindImages = new Map(parts.map(part => [part.id, imageTransform(part, bind.get(part.boneId)).pose]));
+  const skins = new Map();
+  if (meshFk) for (const part of parts) {
+    const mesh = meshes.get(part.id);
+    if (!mesh) continue;
+    const image = imageTransform(part, bind.get(part.boneId));
+    skins.set(part.id, prepareSkin(mesh, ({ x, y }) => imagePoint(image, x, y), bind));
+  }
   return {
     evaluate(input) {
       const world = bonePoses(input);
@@ -59,7 +68,10 @@ export function createScene(character) {
         const output = { id: part.id, assetId: variant?.assetId ?? part.assetId, opacity: part.opacity,
           ...imageTransform(part, world.get(part.boneId)) };
         if (!mesh) return output;
-        const positions = mesh.vertices.map(vertex => {
+        const skin = skins.get(part.id);
+        const coordinates = skin && skinVertices(skin, world, new Float64Array(skin.points.length));
+        const positions = mesh.vertices.map((vertex, index) => {
+          if (coordinates) return [coordinates[index * 2], coordinates[index * 2 + 1]];
           const rest = transformPoint(bindImages.get(part.id), vertex.x, vertex.y);
           const result = [0, 0];
           for (const weight of vertex.weights) {

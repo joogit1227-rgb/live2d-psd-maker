@@ -303,6 +303,7 @@ export function createEditorTools(api) {
     const inherited = renderMask(prior, api.project().tiles ?? {}, size);
     const sides = activeSides(origin, selection, inherited);
     if (!sides.inside || (split && !sides.outside)) throw new Error('切り出す範囲に有効な画素がありません。');
+    if (split && origin.meshId && !window.confirm('分割したパーツは剛体になります。分割しますか？')) return;
     const { map, additions } = prior ? tileChanges(inherited, size, { tiles: api.project().tiles, seed: true }) : { map: null, additions: {} };
     const name = el('cut-name').value.trim() || (origin.id === 'original' ? 'パーツ' : origin.name);
     const meta = { method: split ? 'split' : origin.id === 'original' ? 'original' : 'extract',

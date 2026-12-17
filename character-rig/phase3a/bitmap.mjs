@@ -28,9 +28,11 @@ export function paintMask(context, image, values, size, region, origin, color, c
 }
 
 // PNG output is trimmed against the actual alpha, including source transparency.
-export async function exportMasked(image, mask, tiles, size) {
+export async function exportMasked(image, mask, tiles, size, fullSize = false) {
   const values = renderMask(mask, tiles, size);
-  const { canvas, rect } = maskCanvas(image, values, size);
+  const region = fullSize ? { x: 0, y: 0, width: size.width, height: size.height } : undefined;
+  const { canvas, rect } = maskCanvas(image, values, size, { region });
+  if (fullSize) return { rect, blob: await canvas.convertToBlob({ type: 'image/png' }) };
   const context = canvas.getContext('2d');
   const rgba = context.getImageData(0, 0, rect.width, rect.height).data;
   const alpha = new Uint8Array(rect.width * rect.height);

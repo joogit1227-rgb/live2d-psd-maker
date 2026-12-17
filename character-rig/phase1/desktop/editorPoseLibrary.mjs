@@ -38,19 +38,20 @@ export function createPoseLibrary(api) {
   function frameFor(state, payload) {
     const geometry = restGeometry(state);
     const world = evaluateBones(geometry.graph, poseEntries(geometry.graph, payload.trialPose));
-    return { ...state, parts: state.parts.map(part => part.boneId == null ? part :
+    return { ...state, meshPose: { rest: geometry.world, world, parts: state.parts },
+      parts: state.parts.map(part => part.boneId == null ? part :
       transformPartBetween(part, geometry.world.get(part.boneId), world.get(part.boneId))) };
   }
 
   function previewFrame(state) {
-    return previewing() ? { ...state, parts: preview.parts } : null;
+    return previewing() ? { ...state, parts: preview.frame.parts, meshPose: preview.frame.meshPose } : null;
   }
 
   function showPreview(project, record, title, origin) {
     if (previewing() && preview.origin === origin) { cancelPreview(); return; }
     evaluateExactPose(project.present, record);
     cancelPreview(false);
-    preview = { project, parts: frameFor(project.present, record).parts, origin };
+    preview = { project, frame: frameFor(project.present, record), origin };
     el(origin).textContent = 'プレビューを終了';
     el('pose-preview').setAttribute('aria-pressed', String(origin === 'pose-preview'));
     previewLabel.textContent = 'プレビュー中 · ' + title;

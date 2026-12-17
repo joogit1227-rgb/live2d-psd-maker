@@ -1,17 +1,24 @@
 import { createEditorCanvas } from './editorCanvas.mjs';
+import { openAiPreview } from './aiPreviewSource.mjs';
 import { createEditorTools } from './editorTools.mjs';
 import { createEditorRig } from './editorRig.mjs';
+import { createEditorMesh } from './editorMesh.mjs';
+import { createEditorGuide } from './editorGuide.mjs';
+import { changedWork } from './guideState.mjs';
 import { fitDetectedHuman } from '../../phase4/fitHumanTemplate.mjs';
 import {
   base64ToBytes, changePivot, editProject, exportRuntime, makePart, newProject, parseProject, readImage,
-  redo, serializeProject, undo, validPlacement, writeProject,
+  redo, runtimeCharacter, serializeProject, undo, validPlacement, writeProject,
 } from '../../phase2a/project.mjs';
 
 const el = id => document.getElementById(id);
+const editorTitle = document.title;
 const partFields = el('part-fields');
 const groupFields = el('group-fields');
 let project = newProject(), selection = null, preview = null;
-let busy = false, fileHandle = null, canvas, tools, rig;
+let pendingOriginal = null;
+let busy = false, fileHandle = null, canvas, tools, rig, mesh, guide;
+let automaticAvailable = false, lastExport, exportCheck;
 const versions = new WeakMap();
 let saved = version(project);
 function version(value) {
@@ -33,6 +40,7 @@ async function automaticallyPlaceBones(asset) {
       signal: AbortSignal.timeout(23000),
     });
     if (response.status === 503 || response.status === 404) {
+      automaticAvailable = false;
       status('原画を読み込みました。この環境では骨格の自動配置を利用できません。');
       return;
     }
@@ -73,7 +81,7 @@ function draw() {
   const state = preview ? { ...project.present, parts: project.present.parts
     .map(part => part.id === preview.id ? preview : part) } : project.present;
   const frame = rig.rigState(state);
-  canvas.render(frame.state, project.assets, selection, frame.tool ?? tools.describe(), project);
+  canvas.render(frame.state, project.assets, selection, frame.tool ?? tools.describe(), project, frame.meshPose, mesh.describe());
 }
 
 function layerButton(item, label, type) {
@@ -131,6 +139,8 @@ function refresh() {
   tools.refresh();
   if (rig.active()) for (const button of document.querySelectorAll('[data-mode]')) button.setAttribute('aria-pressed', 'false');
   rig.refresh();
+  mesh.refresh();
+  guide.refresh();
   el('dirty').textContent = unsaved() ? '未保存' : '';
   draw();
 }
@@ -145,13 +155,17 @@ function lockActions() {
   partFields.inert = editing || busy || rig.active();
   groupFields.inert = editing || busy || rig.active();
   if (editing || busy) el('original-fields').disabled = true;
+  guide?.setBlocked();
 }
 
 function select(id) { selection = id; rig.showPart(id); refresh(); }
-function adopt(next) {
+function adopt(next, replacing = false) {
+  const notices = !replacing && project !== next ? changedWork(project, next) : [];
   project = next;
   if (!selectedPart() && !selectedGroup()) selection = null;
   preview = null;
+  if (replacing) { lastExport = exportCheck = undefined; guide.reset(); }
+  guide.showNotice(notices, false);
   refresh();
 }
 function update(change, images) { adopt(editProject(project, change, images)); }
@@ -207,7 +221,11 @@ async function canReplace() {
 }
 
 async function open(file, handle) {
-  const next = await parseProject(file);
+  await loadProject(await parseProject(file), handle);
+  status('プロジェクトを開きました。');
+}
+
+async function loadProject(next, handle = null) {
   await canvas.prepare(Object.values(next.assets));
   saved = version(next);
   fileHandle = handle;
@@ -215,9 +233,14 @@ async function open(file, handle) {
   tools.reset();
   rig.reset();
   canvas.clearMasks();
-  adopt(next);
+  adopt(next, true);
   canvas.fit();
-  status('プロジェクトを開きました。');
+  document.title = editorTitle;
+}
+
+function outputSignature() {
+  const metadata = project.present.parts.map(part => [project.assets[part.assetId].sha256, part.cutout?.maskId]);
+  return JSON.stringify([runtimeCharacter(project, []), metadata]);
 }
 
 function chooseFile(id) {
@@ -277,9 +300,21 @@ function shiftLayer(direction) {
 }
 
 async function init() {
+  const localPreview = location.protocol === 'http:' && location.port === '4190' &&
+    ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname);
+  const aiPreview = el('ai-part-materials-preview');
+  aiPreview.hidden = !import.meta.env.DEV || !localPreview;
+  aiPreview.onclick = () => {
+    const original = project.assets[project.present.original?.assetId];
+    const file = pendingOriginal ?? (original ? new File([base64ToBytes(original.data)], original.name, { type: original.mime }) : null);
+    openAiPreview(file, status);
+  };
   rig = createEditorRig({
     project: () => project, selectedPart, update, refresh, draw, status, busy: () => busy,
     download, thumbnail: frame => canvas.poseThumbnail(frame),
+    onEditError(error) {
+      if (error.meshPartId) guide.showNotice([{ task: 'mesh', partId: error.meshPartId, text: error.message }]);
+    },
     updateLibrary(change) {
       const records = { ...project.savedPoseRecords };
       adopt(editProject(project, state => Object.assign(records, change(state)), [], {}, records));
@@ -317,10 +352,58 @@ async function init() {
       }, [], additions));
     },
   });
+  mesh = createEditorMesh({
+    part: selectedPart, project: () => project, status, draw,
+    canEdit: () => !busy && !rig.active() && !tools.pending() && !tools.describe(),
+    commit(part, record) {
+      const records = { ...project.meshRecords };
+      if (record) records[record.id] = record;
+      adopt(editProject(project, state => {
+        const target = state.parts.find(item => item.id === part.id);
+        if (record) {
+          target.meshId = record.id;
+          delete target.guideRigid;
+          delete target.guideStatic;
+        }
+        else delete target.meshId;
+      }, [], {}, project.savedPoseRecords, records));
+    },
+  });
+  guide = createEditorGuide({
+    project: () => project, part: selectedPart, select,
+    blocked: () => busy || tools.pending() || rig.pending() || rig.fittingTemplate(),
+    busy: () => busy,
+    automaticAvailable: () => automaticAvailable,
+    exportMatches() {
+      if (!lastExport) return false;
+      if (exportCheck?.project !== project) exportCheck = { project, matches: lastExport === outputSignature() };
+      return exportCheck.matches;
+    },
+    partOption(key, enabled) {
+      const part = selectedPart();
+      if (part) update(state => {
+        const target = state.parts.find(item => item.id === part.id);
+        if (enabled) target[key] = true;
+        else delete target[key];
+      });
+    },
+    openSample() {
+      const url = new URL(location.href);
+      url.searchParams.set('sample', '1');
+      window.open(url.href, '_blank', 'noopener');
+    },
+  });
+  for (const tab of document.querySelectorAll('[data-mode], [data-rig-mode]')) {
+    tab.addEventListener('click', () => {
+      if (tab.getAttribute('aria-pressed') === 'true') guide.modeChanged(tab.dataset.mode ?? tab.dataset.rigMode);
+    });
+  }
   canvas = await createEditorCanvas(el('viewport'), {
     busy: () => busy,
     zoom: value => { el('zoom').value = Math.round(value * 100) + '％'; },
     select,
+    selectVertex: mesh.selectVertex,
+    meshWarnings: mesh.warnings,
     toolStart: (...args) => rig.active() ? rig.start(...args) : tools.start(...args),
     toolMove: (...args) => rig.active() ? rig.move(...args) : tools.move(...args),
     toolHover: tools.toolHover,
@@ -339,6 +422,10 @@ async function init() {
   });
   refresh();
   canvas.fit();
+  fetch('/api/character-rig/pose').then(async response => {
+    automaticAvailable = response.ok && (await response.json()).available === true;
+    guide.refresh();
+  }).catch(() => {});
   status('原画やパーツを取り込めます。ホイールで拡大・縮小、Space＋ドラッグで表示位置を移動します。');
 
   el('new').onclick = () => operation(async () => {
@@ -349,8 +436,9 @@ async function init() {
     selection = null;
     tools.reset();
     rig.reset();
-    adopt(next);
+    adopt(next, true);
     canvas.fit();
+    document.title = editorTitle;
     status('新規プロジェクトを作成しました。');
   });
   el('open').onclick = () => {
@@ -367,6 +455,8 @@ async function init() {
   el('save').onclick = () => operation(save);
   el('export').onclick = () => operation(async () => {
     download(await exportRuntime(project), project.id + '.rigpreview');
+    lastExport = outputSignature();
+    exportCheck = { project, matches: true };
     status('Flutter用ファイルのダウンロードを開始しました。');
   });
   el('import-original').onclick = () => chooseFile('original-file');
@@ -397,16 +487,21 @@ async function init() {
     const [file] = event.target.files;
     if (!file) return;
     operation(async () => {
-      const asset = await readImage(file);
-      await canvas.prepare([asset]);
-      const fit = !project.present.original && project.present.parts.length === 0;
-      update(state => {
-        if (fit) state.canvas = { width: asset.width, height: asset.height };
-        state.original = { assetId: asset.id, visible: true, opacity: 0.5, layer: 'back' };
-      }, [asset]);
-      if (fit) canvas.fit();
-      if (el('auto-rig-original').checked && !project.present.bones?.length) await automaticallyPlaceBones(asset);
-      else status('原画を読み込みました。');
+      pendingOriginal = file;
+      try {
+        const asset = await readImage(file);
+        await canvas.prepare([asset]);
+        const fit = !project.present.original && project.present.parts.length === 0;
+        update(state => {
+          if (fit) state.canvas = { width: asset.width, height: asset.height };
+          state.original = { assetId: asset.id, visible: true, opacity: 0.5, layer: 'back' };
+        }, [asset]);
+        if (fit) canvas.fit();
+        if (el('auto-rig-original').checked && !project.present.bones?.length) await automaticallyPlaceBones(asset);
+        else status('原画を読み込みました。');
+      } finally {
+        pendingOriginal = null;
+      }
     });
   };
   el('parts-file').onchange = event => {
@@ -501,6 +596,15 @@ async function init() {
   window.addEventListener('keyup', event => {
     if (event.key === 'Alt' && rig.pending()) rig.snapModifier(event.altKey);
   });
+  if (new URLSearchParams(location.search).get('sample') === '1') {
+    await operation(async () => {
+      const { createPracticeProject } = await import('./practiceProject.mjs');
+      await loadProject(await createPracticeProject());
+      guide.resumePractice();
+      document.title = '設定済みサンプル - ' + editorTitle;
+      status('設定済みサンプルを開きました。IK・ポーズ設定で手足の動きを試せます。');
+    });
+  }
 }
 
 init().catch(error => { status('編集画面を開けませんでした。' + error.message); console.error(error); });

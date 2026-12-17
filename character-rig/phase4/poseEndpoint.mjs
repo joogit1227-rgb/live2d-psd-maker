@@ -22,8 +22,12 @@ export function localPoseEndpoint() {
       const host = request.headers.host ?? '';
       const local = /^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host);
       const loopback = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(request.socket.remoteAddress);
-      if (!local || !loopback || request.headers.origin !== 'http://' + host) {
+      const origin = request.headers.origin;
+      if (!local || !loopback || (origin !== 'http://' + host && !(request.method === 'GET' && !origin))) {
         return reply(response, 403, { status: 'unavailable' });
+      }
+      if (request.method === 'GET') {
+        return reply(response, 200, { available: existsSync(localEnvironment().python) && existsSync(model) });
       }
       if (request.method !== 'POST' || !['image/png', 'image/webp'].includes(request.headers['content-type'])) {
         return reply(response, 415, { status: 'unsupported' });

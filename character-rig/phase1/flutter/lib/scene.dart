@@ -14,6 +14,7 @@ void requireSupportedFeatures(Json character) {
     'expressions',
     'partTransforms',
     'rigidFk',
+    'meshFk',
   };
   if (character['schemaVersion'] != 1 ||
       character['requiredFeatures'] is! List ||
@@ -65,6 +66,12 @@ typedef MeshDraw = ({
   List<Point> uvs,
   List<int> indices,
 });
+typedef _Influence = ({String id, Point local, double value});
+typedef _MeshBinding = ({
+  List<List<_Influence>> influences,
+  List<Point> uvs,
+  List<int> indices,
+});
 typedef PartDraw = ({
   String id,
   String assetId,
@@ -79,6 +86,7 @@ class Scene {
   Scene(this.character) {
     requireSupportedFeatures(character);
     rigidFk = (character['requiredFeatures'] as List).contains('rigidFk');
+    final meshFk = (character['requiredFeatures'] as List).contains('meshFk');
     for (final bone in objects(character['bones'])) {
       final id = bone['id'] as String;
       final validLength =
@@ -110,7 +118,10 @@ class Scene {
       throw const FormatException('Missing rigidFk declaration');
     }
     for (final mesh in objects(character['meshes'])) {
-      _meshes[mesh['partId'] as String] = mesh;
+      final id = mesh['partId'] as String;
+      if (_meshes.containsKey(id))
+        throw const FormatException('Duplicate part mesh');
+      _meshes[id] = mesh;
     }
     for (final expression in objects(character['expressions'])) {
       _expressions[expression['partId'] as String] = expression;
@@ -123,8 +134,16 @@ class Scene {
       return byOrder == 0 ? a.$1.compareTo(b.$1) : byOrder;
     });
     _parts = parts.map((entry) => entry.$2).toList();
+    if (meshFk &&
+        (!rigidFk ||
+            _meshes.isEmpty ||
+            _meshes.keys.any(
+              (id) => !_parts.any((part) => part['id'] == id),
+            ))) {
+      throw const FormatException('Invalid mesh FK declaration');
+    }
     if (rigidFk) {
-      if (_bones.isEmpty || _meshes.isNotEmpty)
+      if (_bones.isEmpty || _meshes.isNotEmpty != meshFk)
         throw const FormatException('Invalid rigid FK');
       final posed = _bonePoses(null, trialPose);
       for (final part in _parts) {
@@ -145,9 +164,26 @@ class Scene {
       }
     }
     _bind = _bonePoses();
-    _bindImages = {
-      for (final part in _parts) part['id'] as String: _imagePose(part, _bind),
-    };
+    var vertexCount = 0;
+    for (final part in _parts) {
+      final id = part['id'] as String;
+      final mesh = _meshes[id];
+      if (mesh == null) continue;
+      final vertices = objects(mesh['vertices']);
+      final triangles = mesh['triangles'] as List;
+      vertexCount += vertices.length;
+      if (meshFk &&
+          (vertexCount > 32768 ||
+              vertices.length > 4096 ||
+              vertices.length < 3 ||
+              triangles.isEmpty ||
+              triangles.length > 8192)) {
+        throw const FormatException(
+          'Mesh exceeds the vertex or triangle limit',
+        );
+      }
+      _bindings[id] = _bindMesh(part, vertices, triangles, meshFk);
+    }
   }
 
   final Json character;
@@ -159,7 +195,7 @@ class Scene {
   final _expressions = <String, Json>{};
   late final List<Json> _parts;
   late final Map<String?, Pose> _bind;
-  late final Map<String, Pose> _bindImages;
+  final _bindings = <String, _MeshBinding>{};
 
   List<Json> _orderBones() {
     if (rigidFk && _bones.length > 512)
@@ -279,33 +315,94 @@ class Scene {
     );
   }
 
-  MeshDraw _deform(Json mesh, Pose image, Map<String?, Pose> world) {
-    final vertices = objects(mesh['vertices']);
-    final positions = <Point>[];
+  _MeshBinding _bindMesh(
+    Json part,
+    List<Json> vertices,
+    List triangles,
+    bool meshFk,
+  ) {
+    final image = _imagePose(part, _bind);
+    final (sx, sy) = meshFk ? _imageScale(part) : (1.0, 1.0);
+    final influences = <List<_Influence>>[];
     final uvs = <Point>[];
     for (final vertex in vertices) {
-      final rest = image.map(number(vertex['x']), number(vertex['y']));
-      var x = 0.0;
-      var y = 0.0;
+      final x = number(vertex['x']), y = number(vertex['y']);
+      final u = number(vertex['u']), v = number(vertex['v']);
+      if (meshFk &&
+          (![x, y, u, v].every((value) => value.isFinite) ||
+              u < 0 ||
+              u > 1 ||
+              v < 0 ||
+              v > 1)) {
+        throw const FormatException('Invalid mesh vertex or UV');
+      }
+      final rest = image.map(x * sx, y * sy);
+      uvs.add((x: u, y: v));
+      final weights = <_Influence>[];
+      final ids = <String>{};
+      var total = 0.0;
       for (final weight in objects(vertex['weights'])) {
         final id = weight['boneId'] as String;
-        final local = _bind[id]!.inverse(rest.x, rest.y);
-        final moved = world[id]!.map(local.x, local.y);
-        final influence = number(weight['value']);
-        x += moved.x * influence;
-        y += moved.y * influence;
+        final value = number(weight['value']);
+        final bind = _bind[id];
+        if (bind == null ||
+            (meshFk &&
+                (!value.isFinite || value <= 0 || value > 1 || !ids.add(id)))) {
+          throw const FormatException('Invalid mesh weight');
+        }
+        total += value;
+        if (value != 0)
+          weights.add((
+            id: id,
+            value: value,
+            local: bind.inverse(rest.x, rest.y),
+          ));
+      }
+      if (meshFk && (weights.length > 4 || (total - 1).abs() > 0.000001)) {
+        throw const FormatException('Invalid mesh weight total');
+      }
+      influences.add(weights);
+    }
+    final indices = <int>[];
+    final seen = <String>{};
+    for (final triangle in triangles) {
+      final face = (triangle as List).cast<int>();
+      if (meshFk) {
+        if (face.length != 3 ||
+            face.toSet().length != 3 ||
+            face.any((i) => i < 0 || i >= vertices.length)) {
+          throw const FormatException('Invalid mesh triangle');
+        }
+        final ordered = face.toList()..sort();
+        final [a, b, c] = face.map((i) => vertices[i]).toList();
+        final ax = number(a['x']), ay = number(a['y']);
+        final area =
+            (number(b['x']) - ax) * (number(c['y']) - ay) -
+            (number(b['y']) - ay) * (number(c['x']) - ax);
+        if (!area.isFinite ||
+            area.abs() <= 1e-8 ||
+            !seen.add(ordered.join(','))) {
+          throw const FormatException('Degenerate or duplicate mesh triangle');
+        }
+      }
+      indices.addAll(face);
+    }
+    return (influences: influences, uvs: uvs, indices: indices);
+  }
+
+  MeshDraw _deform(_MeshBinding mesh, Map<String?, Pose> world) {
+    final positions = <Point>[];
+    for (final influences in mesh.influences) {
+      var x = 0.0;
+      var y = 0.0;
+      for (final weight in influences) {
+        final moved = world[weight.id]!.map(weight.local.x, weight.local.y);
+        x += moved.x * weight.value;
+        y += moved.y * weight.value;
       }
       positions.add((x: x, y: y));
-      uvs.add((x: number(vertex['u']), y: number(vertex['v'])));
     }
-    return (
-      positions: positions,
-      uvs: uvs,
-      indices: [
-        for (final triangle in mesh['triangles'] as List)
-          ...(triangle as List).cast<int>(),
-      ],
-    );
+    return (positions: positions, uvs: mesh.uvs, indices: mesh.indices);
   }
 
   ({Map<String?, Pose> world, List<PartDraw> draws}) evaluate([
@@ -333,7 +430,7 @@ class Scene {
         );
         asset = variant['assetId'] as String;
       }
-      final mesh = _meshes[id];
+      final mesh = _bindings[id];
       final (scaleX, scaleY) = _imageScale(part);
       draws.add((
         id: id,
@@ -342,7 +439,7 @@ class Scene {
         pose: _imagePose(part, world),
         scaleX: scaleX,
         scaleY: scaleY,
-        mesh: mesh == null ? null : _deform(mesh, _bindImages[id]!, world),
+        mesh: mesh == null ? null : _deform(mesh, world),
       ));
     }
     return (world: world, draws: draws);

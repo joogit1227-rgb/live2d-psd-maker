@@ -8,7 +8,10 @@
 </head>
 <body>
   <header>
-    <h1>キャラクター編集</h1>
+    <div class="editor-heading">
+      <h1>キャラクター編集</h1>
+      <button id="ai-part-materials-preview" type="button" title="AI確認版を別タブで開きます" hidden>AIでパーツ素材を作成する</button>
+    </div>
     <div class="toolbar" aria-label="ファイルと編集">
       <button id="new">新規</button><button id="open">開く</button><button id="save">保存</button>
       <button id="export">Flutter用に書き出す</button><span class="divider"></span>
@@ -23,6 +26,22 @@
       <button data-rig-mode="pose" aria-pressed="false">ポーズ編集</button>
     </nav>
   </header>
+  <section id="work-guide" aria-label="作業ガイド">
+    <div class="work-navigation">
+      <nav id="work-tasks" aria-label="作業を選ぶ"></nav>
+      <button id="open-production-guide" type="button" disabled>制作全体の流れ</button>
+      <button id="work-sample" type="button" title="別のタブで開きます" disabled>設定済みサンプルを開く</button>
+    </div>
+    <div id="work-current" aria-labelledby="work-state">
+      <div class="work-copy">
+        <strong id="work-state" aria-live="polite"></strong>
+        <p id="work-help"></p>
+      </div>
+      <div id="work-actions" class="toolbar"></div>
+      <button id="work-details" type="button" hidden>詳細設定を表示</button>
+    </div>
+    <div id="work-notices" aria-live="polite" hidden></div>
+  </section>
   <main>
     <aside class="layers" aria-label="レイヤー">
       <h2>レイヤー</h2>
@@ -64,6 +83,7 @@
             <option value="reference" disabled>参照画像を移動</option>
           </select></label>
           <p id="rest-tool-help"></p>
+          <div data-work-detail>
           <label>左右の関節の連動 <select id="joint-link">
             <option value="off">OFF（個別に調整）</option>
             <option value="y">Y座標のみ連動（高さを揃える）</option>
@@ -90,10 +110,11 @@
             <button id="pick-midpoint" type="button">キャンバス上の2点を指定</button>
             <button id="use-midpoint-axis" type="button">中間位置を中心軸に設定</button>
           </div>
+          </div>
         </fieldset>
         <label class="toggle"><input id="show-bones" type="checkbox" checked> 骨格を表示</label>
-        <label>骨格の濃さ（％） <input id="bone-opacity" type="number" min="0" max="100" value="85"></label>
-        <fieldset id="rig-reference-tools" hidden>
+        <label data-work-detail>骨格の濃さ（％） <input id="bone-opacity" type="number" min="0" max="100" value="85"></label>
+        <fieldset id="rig-reference-tools" data-work-detail hidden>
           <legend>骨格参照画像</legend>
           <button id="import-rig-reference">参照PNGを開く</button>
           <form id="rig-reference-fields" hidden>
@@ -109,7 +130,7 @@
             <button id="remove-rig-reference" type="button">参照画像を外す</button>
           </form>
         </fieldset>
-        <form id="bone-fields" hidden>
+        <form id="bone-fields" data-work-detail hidden>
           <label>ボーン名 <input name="name"></label>
           <label>役割ID（任意） <input name="roleId"></label>
           <label>親ボーン <select name="parentId"></select></label>
@@ -147,7 +168,7 @@
             <button id="ik-contact-both" type="button">両足を接地固定</button>
             <button id="ik-unpin-all" type="button">固定をすべて解除</button>
           </div>
-          <details id="ik-fixed-angle">
+          <details id="ik-fixed-angle" data-work-detail>
             <summary>手・足先の向き</summary>
             <p id="ik-angle-status"></p>
             <div class="actions">
@@ -161,7 +182,7 @@
             <button id="ik-reset" type="button">この腕を初期姿勢に戻す</button>
           </div>
           <label class="toggle"><input id="ik-guides" type="checkbox"> 届く範囲と曲がる向きを表示</label>
-          <details id="ik-more">
+          <details id="ik-more" data-work-detail>
             <summary>固定と地面の目安</summary>
             <div class="actions">
               <button id="ik-pin-hands" type="button">両手の位置を固定</button>
@@ -171,7 +192,7 @@
             <label class="toggle"><input id="ik-ground" type="checkbox"> 地面の目安を表示</label>
             <p>「地面の目安」を表示すると、キャンバス上で線を上下にドラッグできます。</p>
           </details>
-          <details id="ik-precision">
+          <details id="ik-precision" data-work-detail>
             <summary>位置を細かく調整</summary>
             <div class="grid">
               <label>横の位置（px） <input id="ik-x" type="number" step="any"></label>
@@ -180,7 +201,7 @@
             <p>矢印キーで1px、Shiftを押しながらで10px動かせます。</p>
           </details>
         </fieldset>
-        <form id="pose-fields" hidden>
+        <form id="pose-fields" data-work-detail hidden>
           <p id="pose-bone-name"></p>
           <label>試験角度（度） <input name="rotationDeg" type="number" step="any"></label>
           <div id="pose-root" class="grid">
@@ -254,7 +275,7 @@
           </label>
           <button id="pose-reset-region-button" type="button">選んだ範囲を戻す</button>
         </details>
-        <details id="pose-limits" hidden>
+        <details id="pose-limits" data-work-detail hidden>
           <summary>ボーンの回転範囲</summary>
           <p id="pose-limit-name"></p>
           <label class="toggle"><input id="pose-limit-enabled" type="checkbox"> 回転範囲を制限する</label>
@@ -319,7 +340,7 @@
       <form id="part-fields" hidden>
         <label>名前 <input name="name" required></label>
         <label>グループ <select name="groupId"></select></label>
-        <fieldset id="transform-fields">
+        <fieldset id="transform-fields" data-work-detail>
           <legend>位置と変形</legend>
           <div class="grid">
             <label>X <input name="x" type="number" step="any"></label>
@@ -336,6 +357,41 @@
         <label class="toggle"><input name="visible" type="checkbox"> 表示する</label>
         <label>透明度（％） <input name="opacity" type="number" min="0" max="100" step="any"></label>
       </form>
+      <details id="mesh-panel">
+        <summary>メッシュ変形</summary>
+        <p id="mesh-count"></p>
+        <p id="mesh-warning" aria-live="polite" hidden></p>
+        <div id="mesh-view" hidden>
+          <label class="toggle"><input id="mesh-wire" type="checkbox"> 三角形の線を表示</label>
+          <label class="toggle"><input id="mesh-compare" type="checkbox"> 剛体の見た目と比較</label>
+        </div>
+        <fieldset id="mesh-edit">
+          <legend>メッシュの形と影響度</legend>
+          <div class="grid" data-work-detail>
+            <label>横の分割数 <input id="mesh-columns" type="number" value="4" min="1" max="63" step="1"></label>
+            <label>縦の分割数 <input id="mesh-rows" type="number" value="8" min="1" max="63" step="1"></label>
+          </div>
+          <label class="toggle" data-work-detail><input id="mesh-preview-grid" type="checkbox"> 分割をプレビュー</label>
+          <label>基準のボーン <select id="mesh-base"></select></label>
+          <div class="actions">
+            <button id="mesh-create" type="button">メッシュにする</button>
+            <button id="mesh-remove" type="button">剛体に戻す</button>
+          </div>
+          <details id="mesh-weights">
+            <summary>ボーンの影響度</summary>
+            <label class="toggle" data-work-detail><input id="mesh-pick" type="checkbox"> キャンバスで頂点を選ぶ</label>
+            <p id="mesh-selection">全頂点が対象です。</p>
+            <p id="mesh-mixed" hidden></p>
+            <div id="mesh-influences" class="grid"></div>
+            <label class="toggle"><input id="mesh-heat" type="checkbox"> 1本目の影響度を色で表示</label>
+            <div class="actions">
+              <button id="mesh-set-weights" type="button" data-work-detail>影響度を反映</button>
+              <button id="mesh-gradient" type="button">最初の2本で均等に補間</button>
+              <button id="mesh-reset" type="button">基準のボーンに戻す</button>
+            </div>
+          </details>
+        </fieldset>
+      </details>
       <form id="group-fields" hidden>
         <label>グループ名 <input name="name" required></label>
       </form>
@@ -356,6 +412,30 @@
   <input type="file" id="rig-reference-file" accept="image/png,.png" hidden>
   <input type="file" id="parts-file" accept="image/png,image/webp" multiple hidden>
   <input type="file" id="project-file" accept=".rigproject,application/json" hidden>
+  <dialog id="production-guide" aria-labelledby="production-guide-title">
+    <form method="dialog" class="production-guide-header">
+      <h2 id="production-guide-title">制作全体の流れ</h2>
+      <button autofocus>閉じる</button>
+    </form>
+    <div class="production-guide-content">
+      <label class="production-goal">やりたいこと
+        <select id="production-goal">
+          <option value="rig">ボーンでキャラクターを動かす</option>
+          <option value="still">絵を配置して書き出す</option>
+        </select>
+      </label>
+      <section id="production-next" aria-labelledby="production-next-title">
+        <div>
+          <h3 id="production-next-title">次にする作業</h3>
+          <strong id="production-next-name"></strong>
+          <p id="production-next-detail"></p>
+        </div>
+        <button id="production-next-action" type="button">この作業を始める</button>
+      </section>
+      <p id="production-blocked" role="status" hidden>編集中の操作を確定するか取り消してから、別の作業を始められます。</p>
+      <ul id="production-stages" aria-label="制作の工程"></ul>
+    </div>
+  </dialog>
   <dialog id="unsaved">
     <form method="dialog">
       <h2>未保存の変更があります</h2>

@@ -1,9 +1,28 @@
-import { Application, Container, Graphics, Rectangle, Sprite, Texture, TilingSprite } from 'pixi.js';
+import { Application, Container, Graphics, MeshSimple, Rectangle, Sprite, Texture, TilingSprite } from 'pixi.js';
 import { imagePoint, imageTransform } from './scene.mjs';
 import { placeSprite } from './spritePlacement.mjs';
 import { base64ToBytes, decodeImage } from '../../phase2a/project.mjs';
 import { croppedPlacement, imageLocalPoint, maskBounds, renderMask, tileSize, unite } from '../../phase3a/mask.mjs';
 import { maskCanvas, paintMask } from '../../phase3a/bitmap.mjs';
+import { evaluateBones, orderBones } from '../../phase4/rig.mjs';
+import { meshWarnings, prepareSkin, skinVertices } from '../../phase6/mesh.mjs';
+
+function partSkin(mesh, part, rest) {
+  const draw = imageTransform(part);
+  return prepareSkin(mesh, vertex => imagePoint(draw, vertex.x, vertex.y), rest);
+}
+
+function meshNode(texture, skin) {
+  const node = new MeshSimple({ texture, vertices: skin.positions, uvs: skin.uvs, indices: skin.indices });
+  node.autoUpdate = false;
+  return node;
+}
+
+function destroyNode(node) {
+  const geometry = node instanceof MeshSimple ? node.geometry : null;
+  node.destroy();
+  geometry?.destroy();
+}
 
 export async function createEditorCanvas(viewport, callbacks) {
   const app = new Application();
@@ -32,7 +51,10 @@ export async function createEditorCanvas(viewport, callbacks) {
   const maskedTextures = new Map();
   const usedMasks = new Set();
   const drawnRects = new Map();
+  const drawnSkins = new Map();
+  let restBones, restWorld, meshDisplay;
   const measure = new URLSearchParams(location.search).has('measure');
+  let renderCount = 0;
   let tool, maskData, state, assets, selected, handles = [], space = false, overCanvas = false, gesture;
   let zoom = 1, panX = 0, panY = 0;
 
@@ -209,6 +231,7 @@ export async function createEditorCanvas(viewport, callbacks) {
         }
       }
     }
+    drawMeshGuides();
     if (measure) {
       app.canvas.dataset.midpointMarkers = (tool?.otherMidpoints?.length ?? 0) + Number(Boolean(tool?.midpoint));
       app.canvas.dataset.ikHandles = JSON.stringify((tool?.ikHandles ?? []).map(({ key, point, reason, pinned, anglePinned }) =>
@@ -220,8 +243,62 @@ export async function createEditorCanvas(viewport, callbacks) {
       app.canvas.dataset.groundY = tool?.groundY ?? '';
       app.canvas.dataset.poseLimitArc = String(Boolean(tool?.poseLimitArc));
     }
+    const drawStart = measure ? performance.now() : 0;
     app.render();
+    if (measure) {
+      app.canvas.dataset.meshDrawMs = performance.now() - drawStart;
+      app.canvas.dataset.renderCount = ++renderCount;
+    }
     callbacks.zoom(zoom);
+  }
+
+  function drawMeshGuides() {
+    const report = { flipped: 0, collapsed: 0 };
+    const drawTriangles = (points, indices, faces, color, alpha, fill = false) => {
+      for (const face of faces) {
+        const a = indices[face * 3] * 2, b = indices[face * 3 + 1] * 2, c = indices[face * 3 + 2] * 2;
+        outline.moveTo(points[a], points[a + 1]).lineTo(points[b], points[b + 1])
+          .lineTo(points[c], points[c + 1]).closePath();
+      }
+      if (fill) outline.fill({ color, alpha: 0.24 });
+      outline.stroke({ color, width: (fill ? 1.8 : 1) / zoom, alpha });
+    };
+    for (const [id, data] of drawnSkins) {
+      const { skin, mesh, warnings } = data;
+      const active = id === selected;
+      if (active && meshDisplay?.wire) {
+        drawTriangles(skin.positions, skin.indices, skin.areas.keys(), 0x34deff, 0.8);
+      }
+      report.flipped += warnings.flipped.length;
+      report.collapsed += warnings.collapsed.length;
+      if (warnings.flipped.length) drawTriangles(skin.positions, skin.indices, warnings.flipped, 0xff512e, 0.95, true);
+      if (warnings.collapsed.length) drawTriangles(skin.positions, skin.indices, warnings.collapsed, 0xffce57, 0.95);
+      if (active && (meshDisplay?.pick || meshDisplay?.heat)) {
+        for (const [i, vertex] of mesh.vertices.entries()) {
+          const picked = meshDisplay.selected.has(i);
+          const heat = vertex.weights.find(weight => weight.boneId === meshDisplay.heat)?.value ?? 0;
+          const color = meshDisplay.heat ? 0x332086 + Math.round(heat * 204) * 65536 : 0xffffff;
+          outline.circle(skin.positions[2 * i], skin.positions[2 * i + 1], (picked ? 5 : 3) / zoom)
+            .fill(picked ? 0xffca71 : color).stroke({ color: 0x24424e, width: 1 / zoom });
+        }
+      }
+    }
+    const grid = meshDisplay?.grid;
+    const part = grid && state.parts.find(item => item.id === selected && item.visible);
+    if (part) {
+      const draw = imageTransform(part);
+      drawTriangles(grid.vertices.flatMap(vertex => imagePoint(draw, vertex.x, vertex.y)), grid.triangles.flat(),
+        grid.triangles.keys(), 0xf2b8ff, 0.8);
+    }
+    callbacks.meshWarnings(report);
+    if (measure) {
+      app.canvas.dataset.meshFlipped = report.flipped;
+      app.canvas.dataset.meshCollapsed = report.collapsed;
+      app.canvas.dataset.meshVertices = [...drawnSkins.values()].reduce((sum, entry) => sum + entry.mesh.vertices.length, 0);
+      const active = drawnSkins.get(selected)?.skin;
+      app.canvas.dataset.meshOrigin = active ? JSON.stringify([active.positions[0] * zoom + panX,
+        active.positions[1] * zoom + panY]) : '';
+    }
   }
 
   async function prepare(images) {
@@ -243,12 +320,12 @@ export async function createEditorCanvas(viewport, callbacks) {
     }
   }
 
-  function masked(layer, entry) {
+  function masked(layer, entry, fullSize = false) {
     const mask = maskData.masks?.[layer.cutout?.maskId];
     const draft = tool?.stroke?.partId === layer.id ? tool.stroke : null;
     if (!mask && !draft && !layer.maskColor) return entry;
     const id = layer.id + ':' + (draft?.id ?? layer.cutout?.maskId ?? 'full') + ':' +
-      (layer.maskColor ?? '') + ':' + Boolean(layer.coverageOnly);
+      (layer.maskColor ?? '') + ':' + Boolean(layer.coverageOnly) + ':' + fullSize;
     usedMasks.add(id);
     const cached = maskedTextures.get(id);
     const size = assets[layer.assetId];
@@ -260,11 +337,13 @@ export async function createEditorCanvas(viewport, callbacks) {
       return cached;
     }
     const values = draft?.values ?? renderMask(mask, maskData.tiles ?? {}, size);
-    const region = draft ? brushRect(unite(cached?.rect ?? maskBounds(values, size), draft.dirty), size) : undefined;
+    const region = fullSize ? { x: 0, y: 0, width: size.width, height: size.height }
+      : draft ? brushRect(unite(cached?.rect ?? maskBounds(values, size), draft.dirty), size) : undefined;
     const { canvas, rect } = maskCanvas(entry.image, values, size, { region, color: layer.maskColor, coverageOnly: layer.coverageOnly });
     const texture = Texture.from(canvas);
     texture.source.scaleMode = 'nearest';
-    const result = { texture, rect, context: draft ? canvas.getContext('2d') : null };
+    const hitRect = fullSize ? maskBounds(values, size) ?? { x: 0, y: 0, width: 1, height: 1 } : rect;
+    const result = { texture, rect, hitRect, context: draft ? canvas.getContext('2d') : null };
     if (cached) cached.texture.destroy(true);
     maskedTextures.set(id, result);
     return result;
@@ -283,13 +362,14 @@ export async function createEditorCanvas(viewport, callbacks) {
     return { x, y, width: right - x, height: bottom - y };
   }
 
-  function render(next, projectAssets, selection, editing, projectMasks) {
+  function render(next, projectAssets, selection, editing, projectMasks, meshPose, display) {
     const started = measure ? performance.now() : 0;
     state = next;
     assets = projectAssets;
     selected = selection;
     tool = editing;
     maskData = projectMasks;
+    meshDisplay = display;
     const original = next.original?.visible && { ...next.original, id: 'original' };
     let layers = next.parts.filter(part => part.visible && part.opacity > 0);
     if (original) layers[original.layer === 'back' ? 'unshift' : 'push'](original);
@@ -308,16 +388,59 @@ export async function createEditorCanvas(viewport, callbacks) {
     }
     usedMasks.clear();
     drawnRects.clear();
+    const previousSkins = new Map(drawnSkins);
+    drawnSkins.clear();
+    const useMesh = ['place', 'rig', 'pose-preview', undefined].includes(tool?.mode);
+    if (useMesh && !meshPose && projectMasks.meshRecords && restBones !== next.bones) {
+      restBones = next.bones;
+      restWorld = evaluateBones(orderBones(restBones ?? [], true));
+    }
+    const baseParts = meshPose && new Map(meshPose.parts.map(part => [part.id, part]));
+    let skinMs = 0, bufferMs = 0;
     const wanted = new Set(layers.map(layer => layer.id));
     for (const [id, sprite] of nodes) {
-      if (!wanted.has(id)) { sprite.destroy(); nodes.delete(id); }
+      if (!wanted.has(id)) { destroyNode(sprite); nodes.delete(id); }
     }
     layers.forEach((layer, index) => {
       const source = textures.get(layer.assetId);
       if (!source) return;
-      const entry = masked(layer, source);
-      if (entry.rect) drawnRects.set(layer.id, entry.rect);
+      const mesh = useMesh && (layer.id !== selected || !meshDisplay?.compare) &&
+        projectMasks.meshRecords?.[layer.meshId];
+      const entry = masked(layer, source, Boolean(mesh));
+      if (entry.hitRect) drawnRects.set(layer.id, entry.hitRect);
       let sprite = nodes.get(layer.id);
+      if (mesh) {
+        const base = baseParts?.get(layer.id) ?? layer, rest = meshPose?.rest ?? restWorld;
+        const world = meshPose?.world;
+        let data = previousSkins.get(layer.id);
+        const key = [base.x, base.y, base.pivotX, base.pivotY, base.transform.rotationDeg,
+          base.transform.scaleX, base.transform.scaleY, base.transform.flipX].join(':');
+        const build = data?.mesh !== mesh || data.rest !== rest || data.key !== key;
+        const skinStart = measure ? performance.now() : 0;
+        if (build) data = { mesh, rest, key, skin: partSkin(mesh, base, rest) };
+        const moved = build || data.world !== world;
+        if (moved) {
+          data.world = world;
+          skinVertices(data.skin, world);
+          data.warnings = meshWarnings(data.skin);
+        }
+        if (measure) skinMs += performance.now() - skinStart;
+        drawnSkins.set(layer.id, data);
+        const bufferStart = measure ? performance.now() : 0;
+        if (build || !(sprite instanceof MeshSimple)) {
+          if (sprite) destroyNode(sprite);
+          sprite = meshNode(entry.texture, data.skin);
+          nodes.set(layer.id, sprite);
+          content.addChild(sprite);
+        } else if (moved) sprite.geometry.getBuffer('aPosition').update();
+        if (measure) bufferMs += performance.now() - bufferStart;
+        sprite.texture = entry.texture;
+        sprite.alpha = layer.opacity;
+        sprite.blendMode = layer.blend ?? 'normal';
+        content.setChildIndex(sprite, Math.min(index, content.children.length - 1));
+        return;
+      }
+      if (sprite instanceof MeshSimple) { destroyNode(sprite); sprite = null; }
       if (!sprite) {
         sprite = new Sprite(entry.texture);
         nodes.set(layer.id, sprite);
@@ -345,6 +468,9 @@ export async function createEditorCanvas(viewport, callbacks) {
     }
     if (tool?.stroke) tool.stroke.dirty = null;
     if (measure) {
+      app.canvas.dataset.meshSkinMs = skinMs;
+      app.canvas.dataset.meshBufferMs = bufferMs;
+      app.canvas.dataset.meshBuffers = drawnSkins.size;
       app.canvas.dataset.sourceTextures = textures.size;
       app.canvas.dataset.maskedTextures = maskedTextures.size;
       app.canvas.dataset.maskedPixels = [...maskedTextures.values()].reduce((sum, entry) =>
@@ -356,11 +482,22 @@ export async function createEditorCanvas(viewport, callbacks) {
 
   function poseThumbnail(frame) {
     const target = new Container(), { width, height } = frame.canvas;
+    const base = new Map(frame.meshPose?.parts.map(part => [part.id, part]));
     try {
       for (const part of frame.parts) {
         const entry = textures.get(part.assetId);
         if (!entry || !part.visible || part.opacity <= 0) continue;
-        const cropped = masked(part, entry);
+        const mesh = maskData.meshRecords?.[part.meshId];
+        const cropped = masked(part, entry, Boolean(mesh));
+        if (mesh) {
+          const skin = partSkin(mesh, base.get(part.id), frame.meshPose.rest);
+          skinVertices(skin, frame.meshPose.world);
+          const sprite = meshNode(cropped.texture, skin);
+          sprite.alpha = part.opacity;
+          sprite.blendMode = part.blend ?? 'normal';
+          target.addChild(sprite);
+          continue;
+        }
         const sprite = new Sprite(cropped.texture);
         sprite.blendMode = part.blend ?? 'normal';
         const transform = imageTransform(cropped.rect ? croppedPlacement(part, cropped.rect) : part);
@@ -371,7 +508,8 @@ export async function createEditorCanvas(viewport, callbacks) {
         resolution: Math.min(1, 192 / Math.max(width, height)), clearColor: [0, 0, 0, 0] });
       return result.toDataURL('image/png');
     } finally {
-      target.destroy({ children: true });
+      for (const node of [...target.children]) destroyNode(node);
+      target.destroy();
     }
   }
 
@@ -435,6 +573,15 @@ export async function createEditorCanvas(viewport, callbacks) {
     const point = toArt(screen);
     if (space) {
       gesture = { kind: 'pan', id: event.pointerId, screen, panX, panY };
+    } else if (meshDisplay?.pick && drawnSkins.has(selected)) {
+      const { positions } = drawnSkins.get(selected).skin;
+      let nearest = -1, distance = 9 / zoom;
+      for (let i = 0; i < positions.length; i += 2) {
+        const gap = Math.hypot(positions[i] - point[0], positions[i + 1] - point[1]);
+        if (gap < distance) { nearest = i / 2; distance = gap; }
+      }
+      callbacks.selectVertex(nearest, event.shiftKey);
+      return;
     } else if (tool && tool.mode !== 'place') {
       if (!callbacks.toolStart(point, zoom, event.timeStamp, artScreenScale())) return;
       gesture = { kind: 'tool', id: event.pointerId };
