@@ -183,7 +183,7 @@ export async function createEditorCanvas(viewport, callbacks) {
         const hover = joint.key === tool.hovered;
         const snapped = active && (tool.snapped.x || tool.snapped.y);
         const color = joint.line.bone.locked ? 0xb1afb6 : active ? snapped ? 0x81efd8 : 0xffca71 :
-          joint.key === tool.paired ? 0xdd91f4 : hover ? 0x81efd8 : 0xe8fbff;
+          joint.key === tool.paired ? 0xdd91f4 : hover ? 0x81efd8 : joint.estimated ? 0xbf9bf4 : 0xe8fbff;
         outline.circle(...joint.point, (active ? 7 : hover ? 7.5 : 5.5) / zoom).fill({ color, alpha: tool.alpha })
           .stroke({ color: 0x12617b, alpha: tool.alpha, width: (hover ? 2.5 : 1.5) / zoom });
       }

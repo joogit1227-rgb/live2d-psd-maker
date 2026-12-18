@@ -1,3 +1,6 @@
+import { createEditorAssembly } from './editorAssembly.mjs';
+import { detectOriginalPose } from './rigPoseDetection.mjs';
+import { registerImportedParts } from '../../phase-r2/state.mjs';
 import { createEditorCanvas } from './editorCanvas.mjs';
 import { createPartMaterialDialog } from './editorPartGeneration.mjs';
 import { preparePartCandidates } from '../../phase2b/partCandidates.mjs';
@@ -8,7 +11,7 @@ import { createEditorGuide } from './editorGuide.mjs';
 import { changedWork } from './guideState.mjs';
 import { fitDetectedHuman } from '../../phase4/fitHumanTemplate.mjs';
 import {
-  base64ToBytes, changePivot, editProject, exportRuntime, makePart, newProject, parseProject, readImage,
+  changePivot, editProject, exportRuntime, makePart, newProject, parseProject, readImage,
   redo, runtimeCharacter, serializeProject, undo, validPlacement, verifyProjectStructure, writeProject,
 } from '../../phase2a/project.mjs';
 
@@ -18,7 +21,7 @@ const partFields = el('part-fields');
 const groupFields = el('group-fields');
 let project = newProject(), selection = null, preview = null;
 let busy = false, fileHandle = null, canvas, tools, rig, mesh, guide;
-let automaticAvailable = false, lastExport, exportCheck;
+let automaticAvailable = false, lastExport, exportCheck, assembly;
 const versions = new WeakMap();
 let saved = version(project);
 function version(value) {
@@ -31,29 +34,18 @@ const selectedPart = () => project.present.parts.find(part => part.id === select
 const selectedGroup = () => project.present.groups.find(group => group.id === selection);
 const canSplit = part => Boolean(project.present.original && part);
 const busyButtons = ['new', 'open', 'save', 'export', 'import-original', 'import-parts', 'group',
-  'ai-part-materials-preview', 'select-recent-parts', 'import-layered-materials', 'open-saved-parts-folder', 'ai-split-part'];
+  'ai-part-materials-preview', 'select-recent-parts', 'import-layered-materials', 'open-saved-parts-folder', 'ai-split-part', 'assembly-start', 'assembly-retry'];
 
 async function automaticallyPlaceBones(asset) {
   status('原画の関節を検出しています。');
   let fitted;
   try {
-    const response = await fetch('/api/character-rig/pose', {
-      method: 'POST', headers: { 'Content-Type': asset.mime }, body: base64ToBytes(asset.data),
-      signal: AbortSignal.timeout(23000),
-    });
-    if (response.status === 503 || response.status === 404) {
-      automaticAvailable = false;
-      status('原画を読み込みました。この環境では骨格の自動配置を利用できません。');
-      return;
-    }
-    if (!response.ok) throw new Error('関節を検出できませんでした。');
-    const detection = await response.json();
-    if (detection.width !== asset.width || detection.height !== asset.height) {
-      throw new Error('原画と検出結果の寸法が合いません。');
-    }
+    const detection = await detectOriginalPose(asset);
     fitted = fitDetectedHuman(project.present.canvas, detection);
-  } catch {
-    status('原画を読み込みました。全身の関節を検出できず、骨格は配置していません。');
+  } catch (error) {
+    if (error.code === 'unavailable') automaticAvailable = false;
+    status(error.code === 'unavailable' ? '原画を読み込みました。この環境では骨格の自動配置を利用できません。'
+      : '原画を読み込みました。骨格の基準になる関節を検出できませんでした。');
     return;
   }
   tools.reset();
@@ -80,6 +72,11 @@ async function automaticallyPlaceBones(asset) {
 }
 
 function draw() {
+  const review = assembly?.frame();
+  if (review) {
+    canvas.render(review.state, review.project.assets, review.selected, review.tool, review.project);
+    return;
+  }
   const state = preview ? { ...project.present, parts: project.present.parts
     .map(part => part.id === preview.id ? preview : part) } : project.present;
   const frame = rig.rigState(state);
@@ -148,8 +145,12 @@ function refresh() {
 }
 
 function lockActions() {
-  const editing = tools.pending() || rig.pending() || rig.fittingTemplate();
+  const reviewing = Boolean(assembly?.active());
+  const editing = tools.pending() || rig.pending() || rig.fittingTemplate() || reviewing;
   for (const id of busyButtons) el(id).disabled = busy || editing;
+  el('assembly-start').disabled ||= !project.present.parts.some(part => part.visible);
+  el('assembly-retry').disabled ||= !selectedPart()?.visible;
+  for (const button of document.querySelectorAll('[data-mode], [data-rig-mode]')) button.disabled = reviewing;
   el('ai-split-part').hidden = !canSplit(selectedPart());
   el('undo').disabled = busy || editing || project.past.length === 0;
   el('redo').disabled = busy || editing || project.future.length === 0;
@@ -275,6 +276,8 @@ async function addParts(assets, parts, nextCanvas, split) {
   const addsGeneratedAssets = assets.some(asset => asset.source?.kind === 'gemini');
   const base = addsGeneratedAssets && project.version < 3 ? { ...project, version: 3 } : project;
   const next = editProject(base, state => {
+    const priorParts = [...state.parts];
+    const addedIds = new Set(parts.map(part => part.id));
     if (nextCanvas) state.canvas = nextCanvas;
     if (split) {
       const index = state.parts.findIndex(part => part.id === split.id);
@@ -290,6 +293,8 @@ async function addParts(assets, parts, nextCanvas, split) {
         else insertPart(state.parts, { ...part, groupId });
       }
     }
+    registerImportedParts(state, state.parts.filter(part => addedIds.has(part.id)), priorParts,
+      assets.every(asset => !asset.source));
   }, assets);
   if (assets.some(asset => asset.source)) verifyProjectStructure(next);
   await canvas.prepare(assets);
@@ -345,25 +350,27 @@ function commitPart(next) {
   });
 }
 
+function shiftPartOrder(state, id, direction, groupId) {
+  const part = state.parts.find(item => item.id === id);
+  const blocks = [];
+  for (const item of state.parts) {
+    const last = blocks.at(-1);
+    if (item.groupId && last?.[0].groupId === item.groupId) last.push(item);
+    else blocks.push([item]);
+  }
+  const index = blocks.findIndex(block => groupId ? block[0].groupId === groupId : block.some(item => item.id === id));
+  if (index < 0) return;
+  if (part?.groupId) {
+    const block = blocks[index], at = block.findIndex(item => item.id === id);
+    if (block[at + direction]) [block[at], block[at + direction]] = [block[at + direction], block[at]];
+  } else if (blocks[index + direction]) {
+    [blocks[index], blocks[index + direction]] = [blocks[index + direction], blocks[index]];
+  }
+  state.parts = blocks.flat();
+}
+
 function shiftLayer(direction) {
-  const part = selectedPart(), group = selectedGroup();
-  update(state => {
-    const blocks = [];
-    for (const item of state.parts) {
-      const last = blocks.at(-1);
-      if (item.groupId && last?.[0].groupId === item.groupId) last.push(item);
-      else blocks.push([item]);
-    }
-    const index = blocks.findIndex(block => group ? block[0].groupId === group.id : block.some(item => item.id === part?.id));
-    if (index < 0) return;
-    if (part?.groupId) {
-      const block = blocks[index], at = block.findIndex(item => item.id === part.id);
-      if (block[at + direction]) [block[at], block[at + direction]] = [block[at + direction], block[at]];
-    } else if (blocks[index + direction]) {
-      [blocks[index], blocks[index + direction]] = [blocks[index + direction], blocks[index]];
-    }
-    state.parts = blocks.flat();
-  });
+  update(state => shiftPartOrder(state, selectedPart()?.id, direction, selectedGroup()?.id));
 }
 
 async function init() {
@@ -429,7 +436,7 @@ async function init() {
   });
   guide = createEditorGuide({
     project: () => project, part: selectedPart, select,
-    blocked: () => busy || tools.pending() || rig.pending() || rig.fittingTemplate(),
+    blocked: () => busy || Boolean(assembly?.active()) || tools.pending() || rig.pending() || rig.fittingTemplate(),
     busy: () => busy,
     automaticAvailable: () => automaticAvailable,
     exportMatches() {
@@ -459,23 +466,38 @@ async function init() {
   canvas = await createEditorCanvas(el('viewport'), {
     busy: () => busy,
     zoom: value => { el('zoom').value = Math.round(value * 100) + '％'; },
-    select,
+    select: id => assembly?.active() ? assembly.select(id) : select(id),
     selectVertex: mesh.selectVertex,
     meshWarnings: mesh.warnings,
-    toolStart: (...args) => rig.active() ? rig.start(...args) : tools.start(...args),
-    toolMove: (...args) => rig.active() ? rig.move(...args) : tools.move(...args),
+    toolStart: (...args) => assembly?.active() ? assembly.startJoint(...args) : rig.active() ? rig.start(...args) : tools.start(...args),
+    toolMove: (...args) => assembly?.active() ? assembly.moveJoint(...args) : rig.active() ? rig.move(...args) : tools.move(...args),
     toolHover: tools.toolHover,
-    rigHover: rig.hover,
-    toolEnd: commit => rig.active() ? rig.end(commit) : tools.end(commit),
+    rigHover: (...args) => assembly?.active() ? '' : rig.hover(...args),
+    toolEnd: commit => assembly?.active() ? assembly.finishJoint(commit) : rig.active() ? rig.end(commit) : tools.end(commit),
     preview(part, diff) {
-      try { preview = editPart(part, diff); draw(); }
+      try {
+        const next = editPart(part, diff);
+        if (assembly?.active()) assembly.previewPart(next);
+        else { preview = next; draw(); }
+      }
       catch { preview = null; draw(); }
     },
     finish(commit) {
+      if (assembly?.active()) { assembly.finishPart(commit); return; }
       const next = preview;
       preview = null;
       if (commit && next) commitPart(next);
       else refresh();
+    },
+  });
+  assembly = createEditorAssembly({
+    project: () => project, selected: () => selectedPart()?.id, status, draw, refresh, adopt, operation,
+    select, shiftPartOrder,
+    source: id => canvas.sourceImage(id), cancelPointer: () => canvas.cancelTool(),
+    begin() {
+      if (busy || tools.pending() || rig.pending() || rig.fittingTemplate()) return false;
+      document.querySelector('[data-mode="place"]').click();
+      return !rig.active();
     },
   });
   refresh();
@@ -660,6 +682,10 @@ async function init() {
     if (!busy && rig.pending()) { canvas.cancelTool(); rig.end(false); }
   });
   window.addEventListener('keydown', event => {
+    if (assembly.active()) {
+      if (event.key === 'Escape') el('assembly-close').click();
+      return;
+    }
     if (busy || event.target.closest?.('dialog')) return;
     if (rig.fittingTemplate()) {
       if (event.key === 'Escape' && rig.cancelTemplateFit()) event.preventDefault();

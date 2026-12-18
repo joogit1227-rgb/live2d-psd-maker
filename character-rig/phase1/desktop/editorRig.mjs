@@ -10,6 +10,15 @@ import { changeTrialPose, distalBone, pelvisControl, reconcilePoseConstraints, r
 import { applyExactPose, resetPoseRegion } from '../../phase5/savedPoses.mjs';
 import { createPoseLibrary } from './editorPoseLibrary.mjs';
 
+export function rigLines(bones, world) {
+  return bones.filter(bone => bone.visible).map(bone => {
+    const pose = world.get(bone.id);
+    const parent = world.get(bone.parentId);
+    return { bone, start: [pose.x, pose.y], end: mapPoint(pose, bone.length, 0),
+      parent: bone.parentId == null ? null : [parent.x, parent.y] };
+  });
+}
+
 export function createEditorRig(api) {
   const el = id => document.getElementById(id);
   const boneFields = el('bone-fields'), poseFields = el('pose-fields');
@@ -341,12 +350,7 @@ export function createEditorRig(api) {
     const world = mode === 'pose' ? draft?.ikResult?.world ?? evaluateBones(graph, poseEntries(graph, posed.trialPose ?? empty)) : rest;
     const parts = mode === 'pose' ? state.parts.map(part => part.boneId == null ? part :
       transformPartBetween(part, rest.get(part.boneId), world.get(part.boneId))) : state.parts;
-    const lines = bones.filter(bone => bone.visible).map(bone => {
-      const pose = world.get(bone.id);
-      const parent = world.get(bone.parentId);
-      return { bone, start: [pose.x, pose.y], end: mapPoint(pose, bone.length, 0),
-        parent: bone.parentId == null ? null : [parent.x, parent.y] };
-    });
+    const lines = rigLines(bones, world);
     const shown = posed.showBones ?? true;
     const ikActive = usingIk();
     const selectedLine = ikActive ? null : selected;

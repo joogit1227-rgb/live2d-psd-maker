@@ -1,3 +1,4 @@
+import { pruneAssembly, validateAssemblyState } from '../phase-r2/state.mjs';
 import { validateCharacter } from '../contract/characterValidation.mjs';
 import { imagePoint, imageTransform, neutralTransform } from '../phase1/desktop/scene.mjs';
 import { croppedPlacement, decodeTile, tileSize, verifyPolygon } from '../phase3a/mask.mjs';
@@ -158,12 +159,13 @@ export function editProject(project, edit, additions = [], maskAdditions = {}, p
   edit(present);
   pruneIkBends(present);
   reconcilePoseConstraints(project.present, present);
+  pruneAssembly(present, project.present);
   if (JSON.stringify(present) === JSON.stringify(project.present)) return project;
   const next = { ...project, present, past: [...project.past, project.present].slice(-historyLimit), future: [] };
   retainSavedPoses(next, poseRecords);
   const assets = { ...project.assets, ...Object.fromEntries(additions.map(asset => [asset.id, asset])) };
   next.assets = Object.fromEntries([...usedAssets(next)].map(id => [id, assets[id]]));
-  const rigVersion = present.bones !== undefined || present.rigReference !== undefined;
+  const rigVersion = present.bones !== undefined || present.rigReference !== undefined || present.assembly !== undefined;
   verifyMeshReferences(present, meshRecords ?? {}, project.version === 3 || rigVersion ? 3 : project.version);
   retainProjectMeshes(next, meshRecords);
   verifyMeshHistorySize(next.meshRecords);
@@ -250,6 +252,7 @@ function verifyState(state, assets, masks, lineage, version) {
   validateIkBends(state);
   if (state.groundGuide !== undefined && version !== 3) throw new Error('地面の目安にはプロジェクト形式v3が必要です。');
   validatePoseConstraints(state);
+  validateAssemblyState(state, version);
   if (state.groups.some(group => typeof group.name !== 'string' || !group.name.trim())) {
     throw new Error('グループ名が不正です。');
   }

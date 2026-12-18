@@ -28,6 +28,24 @@
     </nav>
   </header>
   <section id="work-guide" aria-label="作業ガイド">
+    <section id="assembly-review" hidden aria-label="組み立て結果">
+      <p id="assembly-summary" role="status"></p>
+      <div class="actions">
+        <button id="assembly-compare" type="button" aria-pressed="false">原画と比較する</button>
+        <button id="assembly-joints" type="button" aria-pressed="false">関節を調整する</button>
+        <button id="assembly-apply" type="button">結果を確定する</button>
+        <button id="assembly-close" type="button">閉じる</button>
+      </div>
+      <p id="assembly-joint-help" hidden>紫色の関節は推定した位置です。必要な点をドラッグして直せます。</p>
+      <details>
+        <summary>素材ごとの結果</summary>
+        <ul id="assembly-list"></ul>
+        <div class="actions">
+          <button id="assembly-front" type="button">選んだ素材を前へ</button>
+          <button id="assembly-back" type="button">選んだ素材を後ろへ</button>
+        </div>
+      </details>
+    </section>
     <div class="work-navigation">
       <nav id="work-tasks" aria-label="作業を選ぶ"></nav>
       <button id="open-production-guide" type="button" disabled>制作全体の流れ</button>
@@ -52,6 +70,10 @@
       <label class="toggle"><input id="auto-rig-original" type="checkbox" checked> 原画を開いたら骨格を自動配置</label>
       <div class="actions"><button id="group">グループを追加</button><button id="delete">削除</button></div>
       <div class="actions"><button id="up">前へ</button><button id="down">後ろへ</button></div>
+      <div class="actions">
+        <button id="assembly-start" type="button">自動で組み立てる</button>
+        <button id="assembly-retry" type="button" disabled>選んだ部位だけやり直す</button>
+      </div>
       <div id="layers"></div>
       <section id="bone-tools-left" hidden>
         <h2>骨格</h2>
