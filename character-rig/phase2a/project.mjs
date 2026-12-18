@@ -19,6 +19,38 @@ const newId = prefix => prefix + '-' + crypto.randomUUID();
 const validId = id => typeof id === 'string' && idPattern.test(id);
 const finite = value => typeof value === 'number' && Number.isFinite(value);
 const opacity = value => finite(value) && value >= 0 && value <= 1;
+const isHash = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+
+export function validPartSource(source, asset) {
+  return source && ['psd', 'see-through', 'gemini'].includes(source.kind) &&
+    isHash(source.sha256) && source.sha256 === asset?.sha256 &&
+    (source.inputSha256 === undefined || isHash(source.inputSha256)) &&
+    (source.requestImageSha256 === undefined || isHash(source.requestImageSha256)) &&
+    (source.referenceImageSha256 === undefined || isHash(source.referenceImageSha256)) &&
+    (source.model === undefined || (typeof source.model === 'string' && /^[a-z0-9.-]{1,80}$/.test(source.model))) &&
+    (source.template === undefined || (typeof source.template === 'string' && /^[a-z0-9./@-]{1,100}$/.test(source.template))) &&
+    (source.stage === undefined || ['body', 'hair', 'split', 'legacy'].includes(source.stage)) &&
+    (source.jobId === undefined || (typeof source.jobId === 'string' && /^[0-9a-f-]{36}$/.test(source.jobId))) &&
+    (source.slot === undefined || (typeof source.slot === 'string' && /^[0-9]+(?::[0-9]+)?$/.test(source.slot))) &&
+    (source.part === undefined || (typeof source.part === 'string' && /^[a-z]+-\d+$/.test(source.part))) &&
+    (source.parentPartId === undefined || validId(source.parentPartId)) &&
+    Object.keys(source).every(key => ['kind', 'sha256', 'inputSha256', 'requestImageSha256', 'referenceImageSha256', 'model', 'template', 'stage', 'jobId', 'slot', 'part', 'parentPartId'].includes(key));
+}
+function validMaterialRect(rect) {
+  return rect && [rect.left, rect.top, rect.width, rect.height].every(finite) && rect.width > 0 && rect.height > 0;
+}
+
+function validPartMaterial(material, asset, assets) {
+  if (!material || asset.source?.kind !== 'gemini') return false;
+  const { partId, side, splitIndex, splitCount, originalAssetId, placement, drawOrder, visible } = material;
+  return partId === asset.source.part && typeof partId === 'string' &&
+    ['left', 'right', 'unspecified'].includes(side) &&
+    Number.isInteger(splitIndex) && Number.isInteger(splitCount) && splitIndex >= 1 && splitIndex <= splitCount && splitCount <= 6 &&
+    validId(originalAssetId) && isHash(asset.source.inputSha256) &&
+    Object.hasOwn(assets, originalAssetId) && assets[originalAssetId].sha256 === asset.source.inputSha256 &&
+    validMaterialRect(placement) && (visible === undefined || validMaterialRect(visible)) && Number.isInteger(drawOrder);
+}
+
 const dimensions = ({ width, height }) => Number.isInteger(width) && Number.isInteger(height) &&
   width > 0 && height > 0 && width * height <= maxPixels;
 
@@ -112,7 +144,10 @@ function usedAssets(project) {
   for (const state of [...project.past, project.present, ...project.future]) {
     if (state.original) ids.add(state.original.assetId);
     if (state.rigReference) ids.add(state.rigReference.assetId);
-    for (const part of state.parts) ids.add(part.assetId);
+    for (const part of state.parts) {
+      ids.add(part.assetId);
+      if (part.material) ids.add(part.material.originalAssetId);
+    }
   }
   return ids;
 }
@@ -235,6 +270,9 @@ function verifyState(state, assets, masks, lineage, version) {
     if (!asset || !validPlacement(part, asset) || typeof part.name !== 'string' || !part.name.trim() ||
         typeof part.visible !== 'boolean' || typeof part.locked !== 'boolean' ||
         (part.groupId !== null && !groups.has(part.groupId))) throw new Error('パーツの参照または配置が不正です。');
+    if (part.material !== undefined && !validPartMaterial(part.material, asset, assets)) {
+      throw new Error('AI素材の部位または原画の照合情報が不正です。');
+    }
     if (['guideStatic', 'guideRigid'].some(key => part[key] !== undefined && typeof part[key] !== 'boolean')) {
       throw new Error('パーツの作業設定が不正です。');
     }
@@ -296,6 +334,9 @@ export function verifyProjectStructure(project) {
   const assets = Object.values(project.assets);
   indexIds(assets);
   for (const [id, asset] of Object.entries(project.assets)) {
+    if (asset.source !== undefined && !validPartSource(asset.source, asset)) {
+      throw new Error('素材の由来ハッシュまたは照合情報が不正です。');
+    }
     if (asset.id !== id || !dimensions(asset) || typeof asset.name !== 'string' ||
         asset.provenance !== 'manual-import' || !['image/png', 'image/webp'].includes(asset.mime) ||
         !Number.isInteger(asset.byteLength) || asset.byteLength <= 0 || asset.byteLength > maxImageBytes ||

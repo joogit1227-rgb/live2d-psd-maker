@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "imageModel": "gemini-nano-banana-3",
+  "resolutions": ["1K", "2K"],
+  "maximumSplit": 6,
+  "generation": { "thinking_level": "medium" },
+  "imageFormat": { "type": "image", "mime_type": "image/png" },
+  "common": "原画の位置・縮尺・ポーズ・色・線・余白を保ちます。左右はキャラクター本人の向きです。",
+  "detail": {
+    "hair": "細い毛先を保ち、顔や肌、背景を取り除きます。",
+    "head": "見えている顔や耳を保ち、髪で見えない頭皮だけを自然につなげます。",
+    "body": "対象の輪郭を保ち、隣の部位を除きます。",
+    "limb": "腕は肩から手首、脚は股関節から足首まで続く一枚にし、肘と膝を横切る切れ目を作りません。",
+    "face": "部位と差分の位置、大きさ、向き、線の太さを原画に合わせます。",
+    "custom": "指定した範囲の部位だけを残します。"
+  },
+  "hairFallbackAreas": {
+    "hair-7": "後頭部の中央から背中側へ垂れる髪",
+    "hair-8": "キャラクターの左側で肩より下に垂れる髪",
+    "hair-9": "キャラクターの右側で肩より下に垂れる髪",
+    "hair-10": "左右のうち長い側で、耳の外から肩の横へ流れる髪",
+    "hair-11": "頭頂部から後頭部上側につながる髪",
+    "hair-12": "肩より下で流れや輪郭がはっきりした毛先寄りの一束"
+  },
+  "presets": {
+    "simple": [1, 1, 0, 0],
+    "standard": [1, 1, 1, 1],
+    "detailed": [3, 4, 2, 2],
+    "custom": [0, 0, 0, 0]
+  },
+  "body": ["limb-3", "limb-4", "body-5", "body-6", "limb-1", "limb-2", "body-3", "body-4", "body-2", "body-1", "head-1"]
+}

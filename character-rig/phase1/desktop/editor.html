@@ -10,7 +10,8 @@
   <header>
     <div class="editor-heading">
       <h1>キャラクター編集</h1>
-      <button id="ai-part-materials-preview" type="button" title="AI確認版を別タブで開きます" hidden>AIでパーツ素材を作成する</button>
+      <button id="open-saved-parts-folder" type="button" aria-haspopup="dialog">生成フォルダを開く</button>
+      <button id="ai-part-materials-preview" type="button">AIでパーツ素材を作成する</button>
     </div>
     <div class="toolbar" aria-label="ファイルと編集">
       <button id="new">新規</button><button id="open">開く</button><button id="save">保存</button>
@@ -46,6 +47,8 @@
     <aside class="layers" aria-label="レイヤー">
       <h2>レイヤー</h2>
       <div class="actions"><button id="import-original">原画を開く</button><button id="import-parts">パーツを追加</button></div>
+      <div class="actions"><button id="import-layered-materials" type="button">PSDを開く</button><button id="select-recent-parts" type="button">前回の素材を使う</button></div>
+      <div class="actions"><button id="ai-split-part" type="button" hidden>AIでさらに分ける</button></div>
       <label class="toggle"><input id="auto-rig-original" type="checkbox" checked> 原画を開いたら骨格を自動配置</label>
       <div class="actions"><button id="group">グループを追加</button><button id="delete">削除</button></div>
       <div class="actions"><button id="up">前へ</button><button id="down">後ろへ</button></div>
@@ -435,6 +438,202 @@
       <p id="production-blocked" role="status" hidden>編集中の操作を確定するか取り消してから、別の作業を始められます。</p>
       <ul id="production-stages" aria-label="制作の工程"></ul>
     </div>
+  </dialog>
+  <dialog id="part-materials" aria-labelledby="part-materials-title">
+    <div class="part-materials-heading">
+      <h2 id="part-materials-title">パーツ素材を用意する</h2>
+      <button type="button" id="part-materials-close">閉じる</button>
+    </div>
+    <p id="part-materials-status" role="status"></p>
+    <section id="part-materials-local" hidden>
+      <label>画像レイヤーを含むPSD <input id="part-materials-psd" type="file" accept=".psd"></label>
+    </section>
+    <section id="part-materials-ai">
+      <ol class="part-materials-steps" aria-label="パーツ素材を作る手順">
+        <li data-materials-step="original">原画を開く</li>
+        <li data-materials-step="options">作る部位を選ぶ</li>
+        <li data-materials-step="quote">料金を確認して生成</li>
+        <li data-materials-step="review">結果を確認して追加</li>
+      </ol>
+      <p id="part-materials-source" hidden></p>
+      <div class="actions">
+        <button id="part-materials-complete-parts" type="button">前回のパーツを補う</button>
+      </div>
+      <input id="part-materials-original-file" type="file" accept="image/png,image/webp" hidden>
+      <div id="part-materials-original-step" class="part-materials-instruction" hidden>
+        <h3>キャラクターの原画を開いてください</h3>
+        <p>全身や顔が描かれたPNG・WebPを選びます。原画を読み込むと、前髪や腕など作りたい部位を選べます。</p>
+        <div class="actions">
+          <button id="part-materials-original" type="button">原画を開く</button>
+        </div>
+      </div>
+      <section id="part-materials-key-step" class="part-materials-instruction" hidden>
+        <h3>Gemini APIキーが必要です</h3>
+        <p>「APIキーを設定する」でWindowsの入力画面が開きます。設定したキーは、このPCのWindows資格情報に保存されます。</p>
+        <div class="actions">
+          <button id="part-materials-key-open" type="button">APIキーを設定する</button>
+          <button id="part-materials-manual" type="button">今の原画を手で切り抜く</button>
+        </div>
+      </section>
+      <div id="part-materials-stages" class="actions" hidden>
+        <button id="part-materials-body" type="button">身体・衣服パーツを作る</button>
+        <button id="part-materials-hair" type="button">髪パーツを作る</button>
+        <button id="part-materials-individual" type="button">部位を個別に選ぶ</button>
+      </div>
+      <div id="part-materials-options-step" hidden>
+        <h3 id="part-materials-choose-title">作りたい部位を選んでください</h3>
+        <p id="part-materials-source-part-help" hidden>前回作った画像の部位だけを生成します。<br>
+          <button id="part-materials-change-source" type="button">別の原画を開く</button>
+        </p>
+        <p id="part-materials-selected-count" role="status"></p>
+        <fieldset id="part-materials-options" aria-labelledby="part-materials-choose-title">
+          <p id="part-materials-complete-help" hidden>前回保存したパーツ画像を1枚ずつ使い、欠けている部分を補います。生成時と同じ原画を開いてください。</p>
+          <button id="part-materials-complete-select-all" type="button" hidden>全部選択</button>
+          <ul id="part-materials-complete-list" hidden></ul>
+          <button id="part-materials-leave-completion" type="button" hidden>パーツ一覧を閉じる</button>
+          <div id="part-materials-part-choices" hidden></div>
+          <label id="part-materials-body-settings" hidden>画像の作り方 <select id="part-materials-body-method">
+            <option value="edit" selected>隠れている部分も補う</option>
+            <option value="segment">見えている部位を切り出す</option>
+          </select></label>
+          <div id="part-materials-targets"></div>
+          <div id="part-materials-hair-settings" hidden>
+            <label>髪の分け方 <select id="part-materials-preset">
+              <option value="simple">簡易</option><option value="standard" selected>標準</option>
+              <option value="detailed">詳細</option><option value="custom">カスタム</option>
+            </select></label>
+            <label>画像の作り方 <select id="part-materials-hair-method">
+              <option value="edit" selected>隠れている部分も補う</option>
+              <option value="segment">見えている部位を切り出す</option>
+            </select></label>
+            <p id="part-materials-hair-total" aria-live="polite"></p>
+            <details id="part-materials-hair-details">
+              <summary>分ける枚数を調整</summary>
+              <p>左右はキャラクター本人から見た向きです。作らない部位は0枚にします。</p>
+              <p>指定した髪型が原画にない場合は、近くに見えている髪を切り出します。</p>
+              <div id="part-materials-hair-rows"></div>
+              <div class="actions"><button id="part-materials-hair-custom" type="button">部位を追加</button></div>
+            </details>
+            <details id="part-materials-hair-library">
+              <summary>分け方を保存・読み込み（任意）</summary>
+              <p>よく使う部位と枚数を保存して、次回も呼び出せます。</p>
+              <select id="part-materials-saved-preset" aria-label="保存した分け方" hidden></select>
+              <label>分け方の名前（任意） <input id="part-materials-preset-name" maxlength="60" placeholder="空欄なら自動で名前が付きます"></label>
+              <div class="actions"><button id="part-materials-save-preset" type="button">今の分け方を保存</button></div>
+              <p id="part-materials-hair-library-status" role="status" hidden></p>
+            </details>
+          </div>
+          <div id="part-materials-split-settings" hidden>
+            <p id="part-materials-split-detail"></p>
+            <label>分割後の希望枚数 <input id="part-materials-split-count" type="number" min="2" max="6" step="1" value="3"></label>
+          </div>
+          <details id="part-materials-prompt-settings">
+            <summary>指示を確認・編集する</summary>
+            <label>追加の指示（任意） <textarea id="part-materials-extra" maxlength="1200"></textarea></label>
+            <div class="actions">
+              <button id="part-materials-save-default" type="button">この工程の既定の指示にする</button>
+              <button id="part-materials-reset-default" type="button">既定の指示を元に戻す</button>
+            </div>
+            <div class="actions" id="part-materials-conflict" hidden>
+              <button id="part-materials-use-count" type="button">数字の設定を使う</button>
+              <button id="part-materials-use-text" type="button">文章の指定を使う</button>
+            </div>
+            <button id="part-materials-preview-prompts" type="button">最終指示を表示する</button>
+            <div id="part-materials-prompts"></div>
+            <label><input id="part-materials-remember-prompt" type="checkbox"> この指示を端末の生成履歴に保存する</label>
+          </details>
+          <details>
+            <summary>画像の大きさ・参照画像の設定</summary>
+            <div class="part-materials-settings">
+              <label>解像度 <select id="part-materials-resolution"><option value="1K">1K</option><option value="2K">2K</option></select></label>
+              <label>縦横比 <select id="part-materials-ratio"><option value="auto">原画に近い比率</option></select></label>
+            </div>
+            <label>見た目を合わせる参照画像（任意のPNG）
+              <input id="part-materials-reference" type="file" accept=".png,image/png">
+            </label>
+          </details>
+          <label id="part-materials-mask-field" hidden>補完範囲のマスク（原画と同じ寸法の白黒PNG）
+            <input id="part-materials-mask" type="file" accept=".png,image/png">
+          </label>
+        </fieldset>
+        <div class="actions">
+          <button id="part-materials-quote" type="button">生成料金の確認へ進む</button>
+          <button id="part-materials-return-review" type="button" hidden>生成結果の確認に戻る</button>
+        </div>
+      </div>
+      <div id="part-materials-quote-step" class="part-materials-instruction" hidden>
+        <h3 id="part-materials-quote-title">料金と送信内容を確認してください</h3>
+        <p id="part-materials-price" role="status"></p>
+        <p id="part-materials-quote-limit" role="status" hidden></p>
+        <div class="actions">
+          <button id="part-materials-start" type="button" hidden>料金を確認して生成を開始</button>
+          <button id="part-materials-back" type="button">部位の選択に戻る</button>
+          <button id="part-materials-cancel" type="button" hidden>生成の待機を中止</button>
+        </div>
+      </div>
+      <details id="part-materials-connection-tools" class="part-materials-utilities" hidden>
+        <summary>接続確認・前回の結果</summary>
+        <div class="actions">
+          <button id="part-materials-connection" type="button">Geminiへの接続を確認</button>
+          <button id="part-materials-resume" type="button">前回の結果を開く</button>
+          <button id="part-materials-key-replace" type="button">APIキーを変更</button>
+          <button id="part-materials-key-remove" type="button">APIキーを削除</button>
+        </div>
+        <p id="part-materials-connection-status" role="status"></p>
+        <label>生成履歴 <select id="part-materials-history"><option value="">工程別の結果を選ぶ</option></select></label>
+      </details>
+    </section>
+    <section id="part-materials-review" hidden>
+      <h3 id="part-materials-review-title" aria-live="polite">追加する素材を選んでください</h3>
+      <div id="part-materials-after-add" class="part-materials-after-add" hidden>
+        <p id="part-materials-after-add-help"></p>
+        <div class="actions">
+          <button id="part-materials-placement" type="button" hidden>パーツの配置を確認する</button>
+          <button id="part-materials-continue-hair" type="button" hidden>続けて髪パーツを作る</button>
+        </div>
+      </div>
+      <p id="part-materials-review-help"></p>
+      <p id="part-materials-review-cost" hidden></p>
+      <div class="actions">
+        <button id="part-materials-select-all" type="button" hidden>全部選択</button>
+        <button id="part-materials-adopt" type="button">選んだ素材を追加</button>
+      </div>
+      <div class="part-materials-review-columns">
+        <div id="part-materials-list"></div>
+        <div>
+          <label>見え方 <select id="part-materials-view">
+            <option value="overlay">原画と重ねる</option><option value="original">原画だけ</option>
+            <option value="body">身体だけ</option><option value="hair">髪だけ</option>
+            <option value="combined">身体と髪を重ねる</option><option value="split-source">元パーツだけ</option>
+            <option value="light">白背景</option><option value="dark">黒背景</option>
+          </select></label>
+          <div id="part-materials-preview-host"></div>
+        </div>
+      </div>
+      <div class="actions">
+        <label id="part-materials-hide-source-label" hidden><input id="part-materials-hide-source" type="checkbox"> 採用後に元パーツを非表示にする</label>
+        <button id="part-materials-rig" type="button" hidden>骨格設定へ進む</button>
+        <button id="part-materials-retry" type="button" hidden>要確認の部位を選び直す</button>
+        <button id="part-materials-open-result-folder" type="button" hidden>保存フォルダを開く</button>
+        <button id="part-materials-discard" type="button" hidden>この生成の候補画像を削除</button>
+      </div>
+    </section>
+  </dialog>
+  <dialog id="part-materials-folder-dialog" aria-labelledby="part-materials-folder-title">
+    <h2 id="part-materials-folder-title">生成フォルダを選ぶ</h2>
+    <label>生成した日時と内容
+      <select id="part-materials-folder-list" size="7" multiple aria-describedby="part-materials-folder-help"></select>
+    </label>
+    <p id="part-materials-folder-help">Ctrlキーで個別に、Shiftキーで範囲を選べます。開くときは1件を選びます。</p>
+    <p id="part-materials-folder-status" role="status"></p>
+    <textarea id="part-materials-folder-copy-text" aria-label="コピーするフォルダのパス" readonly hidden></textarea>
+    <form method="dialog" class="actions">
+      <button id="part-materials-folder-confirm" type="button">選んだフォルダを開く</button>
+      <button id="part-materials-folder-select-all" type="button">全部選択</button>
+      <button id="part-materials-folder-copy" type="button">選んだパスをコピー</button>
+      <button id="part-materials-folder-save" type="button">全パスをテキスト保存</button>
+      <button>閉じる</button>
+    </form>
   </dialog>
   <dialog id="unsaved">
     <form method="dialog">

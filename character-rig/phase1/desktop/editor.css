@@ -129,3 +129,59 @@ dialog::backdrop { background: #26354380; }
 .production-comparison-images figure { flex: 1; margin: 0; text-align: center; }
 .production-comparison-images img { display: block; width: 100%; height: 110px; object-fit: contain; background: #f0f5f7; }
 @media (max-width: 900px) { header { gap: 8px; } header, footer { padding-inline: 10px; } }
+
+#part-materials { width: min(870px, calc(100vw - 30px)); max-height: calc(100dvh - 34px); color: #213240; }
+.part-materials-heading { position: sticky; top: -20px; z-index: 1; padding: 10px 0; background: white;
+  display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.part-materials-heading h2 { margin: 0; font-size: 19px; }
+.part-materials-steps { display: flex; flex-wrap: wrap; gap: 6px; padding: 0; margin: 12px 0; list-style: none; counter-reset: material-step; }
+.part-materials-steps li { counter-increment: material-step; padding: 3px 8px; border-radius: 4px; background: #edf2f5; color: #43566a; }
+.part-materials-steps li::before { content: counter(material-step) ". "; }
+.part-materials-steps [aria-current="step"] { background: #f9e4e5; color: #84202a; font-weight: 700; }
+.part-materials-instruction { border: 1px solid var(--border); padding: 14px; border-radius: 6px; background: #f6f9fb; }
+.part-materials-instruction h3, #part-materials-options-step h3 { margin: 0 0 6px; }
+.part-materials-instruction p, #part-materials-options-step p { margin: 0 0 12px; }
+#part-materials-key-form input { margin: 4px 0 10px; max-width: 480px; }
+.part-materials-utilities { margin-top: 12px; }
+.part-materials-utilities .actions { margin-top: 6px; }
+#part-materials-connection-status:empty { margin: 0; }
+#part-materials fieldset { margin: 10px 0; }
+.part-materials-settings, .part-materials-review-columns { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); }
+#part-materials-part-choices { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }
+#part-materials-part-choices fieldset { margin: 0; }
+.part-materials-choice-list { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+#part-materials .part-materials-choice-list label { display: inline-flex; align-items: center; gap: 4px; min-height: 30px; }
+.part-materials-target { display: grid; gap: 6px; border: 1px solid var(--border); border-radius: 5px; margin: 8px 0; padding: 8px; }
+.part-materials-target textarea { display: block; width: 100%; font: inherit; min-height: 4em; }
+.part-materials-target > button { justify-self: start; }
+#part-materials-options > label { display: block; margin-top: 8px; }
+#part-materials-preview { display: block; width: 100%; height: auto; background: #e0e6ec; }
+#part-materials-list { max-height: 315px; overflow: auto; }
+#part-materials-list label { display: block; padding: 4px 0; }
+#part-materials-complete-list { list-style: none; padding: 0; max-height: 240px; overflow: auto; }
+#part-materials-complete-list label { display: flex; align-items: center; gap: 6px; padding: 4px 0; }
+#part-materials-price { white-space: pre-line; }
+.recent-part-preview { display: block; width: 100%; max-width: 280px; height: 180px; object-fit: contain; background: #e6ebef; margin-block: 8px; }
+#part-materials [data-materials-next] { background: #a6252d; border-color: #a6252d; color: white; }
+#part-materials-folder-status { overflow-wrap: anywhere; }
+#part-materials-folder-copy-text { box-sizing: border-box; width: 100%; min-height: 7rem; }
+.part-materials-after-add { border: 1px solid #c4dce5; border-radius: 6px; padding: 12px; background: #edf6f9; }
+.part-materials-after-add p { margin: 0 0 8px; }
+#part-materials-targets,
+#part-materials-hair-rows {
+  max-height: 32vh;
+  overflow: auto;
+}
+
+.part-materials-hair-row {
+  display: grid;
+  grid-template-columns: minmax(8rem, 1fr) auto 4rem auto;
+  align-items: center;
+  gap: .35rem;
+  padding: .2rem 0;
+}
+
+.part-materials-hair-row > small { grid-column: 1 / -1; }
+.part-materials-hair-label small { display: block; color: #465868; line-height: 1.4; }
+#part-materials-prompts label { display: block; }
+#part-materials-prompts textarea { display: block; width: 100%; min-height: 6rem; }

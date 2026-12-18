@@ -1,5 +1,6 @@
 import { createEditorCanvas } from './editorCanvas.mjs';
-import { openAiPreview } from './aiPreviewSource.mjs';
+import { createPartMaterialDialog } from './editorPartGeneration.mjs';
+import { preparePartCandidates } from '../../phase2b/partCandidates.mjs';
 import { createEditorTools } from './editorTools.mjs';
 import { createEditorRig } from './editorRig.mjs';
 import { createEditorMesh } from './editorMesh.mjs';
@@ -8,7 +9,7 @@ import { changedWork } from './guideState.mjs';
 import { fitDetectedHuman } from '../../phase4/fitHumanTemplate.mjs';
 import {
   base64ToBytes, changePivot, editProject, exportRuntime, makePart, newProject, parseProject, readImage,
-  redo, runtimeCharacter, serializeProject, undo, validPlacement, writeProject,
+  redo, runtimeCharacter, serializeProject, undo, validPlacement, verifyProjectStructure, writeProject,
 } from '../../phase2a/project.mjs';
 
 const el = id => document.getElementById(id);
@@ -16,7 +17,6 @@ const editorTitle = document.title;
 const partFields = el('part-fields');
 const groupFields = el('group-fields');
 let project = newProject(), selection = null, preview = null;
-let pendingOriginal = null;
 let busy = false, fileHandle = null, canvas, tools, rig, mesh, guide;
 let automaticAvailable = false, lastExport, exportCheck;
 const versions = new WeakMap();
@@ -29,7 +29,9 @@ const unsaved = () => version(project) !== saved;
 const status = message => { el('status').textContent = message; };
 const selectedPart = () => project.present.parts.find(part => part.id === selection);
 const selectedGroup = () => project.present.groups.find(group => group.id === selection);
-const busyButtons = ['new', 'open', 'save', 'export', 'import-original', 'import-parts', 'group'];
+const canSplit = part => Boolean(project.present.original && part);
+const busyButtons = ['new', 'open', 'save', 'export', 'import-original', 'import-parts', 'group',
+  'ai-part-materials-preview', 'select-recent-parts', 'import-layered-materials', 'open-saved-parts-folder', 'ai-split-part'];
 
 async function automaticallyPlaceBones(asset) {
   status('原画の関節を検出しています。');
@@ -148,6 +150,7 @@ function refresh() {
 function lockActions() {
   const editing = tools.pending() || rig.pending() || rig.fittingTemplate();
   for (const id of busyButtons) el(id).disabled = busy || editing;
+  el('ai-split-part').hidden = !canSplit(selectedPart());
   el('undo').disabled = busy || editing || project.past.length === 0;
   el('redo').disabled = busy || editing || project.future.length === 0;
   for (const id of ['delete', 'up', 'down']) el(id).disabled = busy || editing || !selection;
@@ -267,6 +270,70 @@ function insertPart(parts, part) {
   parts.splice(index < 0 ? parts.length : index + 1, 0, part);
 }
 
+async function addParts(assets, parts, nextCanvas, split) {
+  const groupId = selectedGroup()?.id ?? null;
+  const addsGeneratedAssets = assets.some(asset => asset.source?.kind === 'gemini');
+  const base = addsGeneratedAssets && project.version < 3 ? { ...project, version: 3 } : project;
+  const next = editProject(base, state => {
+    if (nextCanvas) state.canvas = nextCanvas;
+    if (split) {
+      const index = state.parts.findIndex(part => part.id === split.id);
+      if (index < 0 || splitSource(split.id, false)?.signature !== split.signature) throw new Error('元パーツが変わりました。');
+      const parent = state.parts[index];
+      if (split.hide && parent.locked) throw new Error('ロック中の元パーツは非表示にできません。');
+      if (split.hide) state.parts[index] = { ...parent, visible: false };
+      state.parts.splice(index + 1, 0, ...parts.map(part => ({ ...part, groupId: parent.groupId })));
+    } else {
+      for (const part of parts) {
+        const asset = assets.find(item => item.id === part.assetId);
+        if (asset?.source?.part === 'hair-2' && !groupId) state.parts.unshift({ ...part, groupId });
+        else insertPart(state.parts, { ...part, groupId });
+      }
+    }
+  }, assets);
+  if (assets.some(asset => asset.source)) verifyProjectStructure(next);
+  await canvas.prepare(assets);
+  selection = parts.at(-1).id;
+  adopt(next);
+  if (nextCanvas) canvas.fit();
+  status(parts.length + '枚のパーツを取り込みました。');
+}
+
+function splitSource(id, render = true) {
+  const state = project.present;
+  const part = state.parts.find(item => item.id === id);
+  if (!canSplit(part)) return null;
+  const signature = JSON.stringify([part.assetId, project.assets[part.assetId].sha256, part.transform, part.x, part.y,
+    part.pivotX, part.pivotY, project.masks?.[part.cutout?.maskId], part.meshId, part.name, part.groupId, part.boneId, part.locked,
+    state.canvas.width, state.canvas.height]);
+  const png = render ? canvas.poseThumbnail({
+    canvas: state.canvas, parts: [{ ...part, meshId: undefined, visible: true, opacity: 1, blend: 'normal' }],
+  }, 2048) : undefined;
+  return { id, name: part.name, partId: project.assets[part.assetId].source?.part, signature, rigged: Boolean(part.boneId || part.meshId), locked: part.locked, png };
+}
+
+function adoptedSources() {
+  return project.present.parts.map(part => project.assets[part.assetId]?.source).filter(Boolean);
+}
+
+function previewGeneratedParts() {
+  const state = project.present;
+  const original = project.assets[state.original?.assetId]?.sha256;
+  const collect = predicate => state.parts.filter(part => {
+    const source = project.assets[part.assetId]?.source;
+    return part.visible && source?.inputSha256 === original && predicate(source);
+  }).map(part => ({ ...part, meshId: undefined }));
+  const make = (parts, stage, part) => ({
+    data: canvas.poseThumbnail({ canvas: state.canvas, parts }, 512), stage, task: { part },
+    width: state.canvas.width, height: state.canvas.height, left: 0, top: 0, scale: 1,
+  });
+  return [
+    [collect(source => source.stage === 'hair' && source.part === 'hair-2'), 'hair', 'hair-2'],
+    [collect(source => source.stage === 'body'), 'body', undefined],
+    [collect(source => source.stage === 'hair' && source.part !== 'hair-2'), 'hair', undefined],
+  ].flatMap(([parts, stage, part]) => parts.length ? [make(parts, stage, part)] : []);
+}
+
 function commitPart(next) {
   update(state => {
     const index = state.parts.findIndex(part => part.id === next.id);
@@ -300,15 +367,6 @@ function shiftLayer(direction) {
 }
 
 async function init() {
-  const localPreview = location.protocol === 'http:' && location.port === '4190' &&
-    ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname);
-  const aiPreview = el('ai-part-materials-preview');
-  aiPreview.hidden = !import.meta.env.DEV || !localPreview;
-  aiPreview.onclick = () => {
-    const original = project.assets[project.present.original?.assetId];
-    const file = pendingOriginal ?? (original ? new File([base64ToBytes(original.data)], original.name, { type: original.mime }) : null);
-    openAiPreview(file, status);
-  };
   rig = createEditorRig({
     project: () => project, selectedPart, update, refresh, draw, status, busy: () => busy,
     download, thumbnail: frame => canvas.poseThumbnail(frame),
@@ -483,41 +541,75 @@ async function init() {
     });
   };
   el('import-parts').onclick = () => chooseFile('parts-file');
-  el('original-file').onchange = event => {
-    const [file] = event.target.files;
-    if (!file) return;
-    operation(async () => {
-      pendingOriginal = file;
-      try {
-        const asset = await readImage(file);
-        await canvas.prepare([asset]);
-        const fit = !project.present.original && project.present.parts.length === 0;
-        update(state => {
-          if (fit) state.canvas = { width: asset.width, height: asset.height };
-          state.original = { assetId: asset.id, visible: true, opacity: 0.5, layer: 'back' };
-        }, [asset]);
-        if (fit) canvas.fit();
-        if (el('auto-rig-original').checked && !project.present.bones?.length) await automaticallyPlaceBones(asset);
-        else status('原画を読み込みました。');
-      } finally {
-        pendingOriginal = null;
-      }
-    });
+  const materialDialog = createPartMaterialDialog({
+    current: () => ({ id: project.id, original: project.assets[project.present.original?.assetId],
+      canvas: { ...project.present.canvas }, hasParts: project.present.parts.length > 0, hasBones: Boolean(project.present.bones?.length) }),
+    importOriginal,
+    splitSource,
+    adoptedSources,
+    previewParts: previewGeneratedParts,
+    openPlacement() {
+      document.querySelector('[data-mode="place"]').click();
+      status('パーツの重なりや位置を確認します。動かす準備をするときは、上の「骨格設定」に進んでください。');
+    },
+    openRig() {
+      document.querySelector('[data-rig-mode="bones"]').click();
+      if (project.present.bones?.length) status('パーツの割り当て先を確認してください。');
+    },
+    openCutout() {
+      document.querySelector('[data-mode="polygon"]').click();
+      const source = el('cut-source');
+      source.value = 'original';
+      source.dispatchEvent(new Event('input', { bubbles: true }));
+    },
+    async adopt(candidates, nextCanvas, split) {
+      let added = false;
+      await operation(async () => {
+        const { assets, parts } = await preparePartCandidates(candidates, nextCanvas ?? project.present.canvas, undefined,
+          project.assets[project.present.original?.assetId]);
+        await addParts(assets, parts, nextCanvas, split);
+        added = true;
+      });
+      return added;
+    },
+  });
+  el('ai-part-materials-preview').onclick = () => materialDialog.open('ai');
+  el('select-recent-parts').onclick = () => materialDialog.openRecentParts();
+  el('open-saved-parts-folder').onclick = () => operation(() => materialDialog.openFolderPicker());
+  el('ai-split-part').onclick = () => {
+    try {
+      const source = splitSource(selectedPart()?.id);
+      if (source) void materialDialog.open('ai', source);
+    } catch (error) { status(error.message); }
   };
+  el('import-layered-materials').onclick = () => materialDialog.open('local');
+  async function importOriginal(file) {
+    if (!file) return false;
+    let loaded = false;
+    await operation(async () => {
+      const asset = await readImage(file);
+      await canvas.prepare([asset]);
+      const fit = !project.present.original && project.present.parts.length === 0;
+      update(state => {
+        if (fit) state.canvas = { width: asset.width, height: asset.height };
+        state.original = { assetId: asset.id, visible: true, opacity: 0.5, layer: 'back' };
+      }, [asset]);
+      loaded = true;
+      if (fit) canvas.fit();
+      if (el('auto-rig-original').checked && !project.present.bones?.length) await automaticallyPlaceBones(asset);
+      else status('原画を読み込みました。');
+    });
+    return loaded;
+  }
+  el('original-file').onchange = event => importOriginal(event.target.files[0]);
   el('parts-file').onchange = event => {
     const files = Array.from(event.target.files);
     if (!files.length) return;
     operation(async () => {
       const assets = [];
       for (const file of files) assets.push(await readImage(file));
-      await canvas.prepare(assets);
       const parts = assets.map(asset => makePart(asset, project.present.canvas));
-      const group = selectedGroup();
-      selection = parts.at(-1).id;
-      update(state => {
-        for (const part of parts) insertPart(state.parts, { ...part, groupId: group?.id ?? null });
-      }, assets);
-      status(parts.length + '枚のパーツを取り込みました。');
+      await addParts(assets, parts);
     });
   };
   el('group').onclick = () => {

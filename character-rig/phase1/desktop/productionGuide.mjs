@@ -71,14 +71,24 @@ export function createProductionGuide(startWork) {
     const action = add(card, 'button');
     action.type = 'button';
     action.onclick = () => start(stage.id);
-    refs.set(stage.id, { card, level, state, detail, action });
+    let ai;
+    if (stage.id === 'parts') {
+      ai = add(card, 'button', 'AIでパーツ素材を作成する');
+      ai.type = 'button';
+      ai.onclick = () => {
+        if (blocked) return;
+        dialog.close();
+        el('ai-part-materials-preview').click();
+      };
+    }
+    refs.set(stage.id, { card, level, state, detail, action, ai });
   }
 
   function render() {
     if (!progress || !dialog.open) return;
     const recommended = nextProductionStage(progress, goal.value);
     for (const stage of productionStages) {
-      const { card, level, state, detail, action } = refs.get(stage.id);
+      const { card, level, state, detail, action, ai } = refs.get(stage.id);
       level.textContent = levels[stageLevel(stage, goal.value)];
       if (stage.future) continue;
       const result = progress[stage.id], entry = stageEntry(progress, stage.id);
@@ -90,6 +100,7 @@ export function createProductionGuide(startWork) {
         : result.kind === 'done' ? '見直す' : 'この作業を始める';
       action.setAttribute('aria-label', stage.name + ' · ' + action.textContent);
       action.disabled = blocked;
+      if (ai) ai.disabled = blocked;
     }
     nextName.textContent = recommended ? stageNames.get(recommended) : '書き出しを開始済み';
     nextDetail.textContent = recommended ? progress[recommended].detail : '選んだ目的で必要な準備がそろっています。';

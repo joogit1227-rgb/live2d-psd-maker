@@ -1,8 +1,10 @@
 import { fileURLToPath } from 'node:url';
 import { localPoseEndpoint } from '../../phase4/poseEndpoint.mjs';
 
+import { partGenerationEndpoint } from '../../phase2c/partGenerationEndpoint.mjs';
+
 export default {
-  plugins: [localPoseEndpoint()],
+  plugins: [localPoseEndpoint(), partGenerationEndpoint()],
   build: {
     rolldownOptions: {
       input: {
