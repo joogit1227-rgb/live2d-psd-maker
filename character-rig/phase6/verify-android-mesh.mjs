@@ -1,22 +1,24 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join, resolve, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout } from 'node:timers/promises';
 import { readPngRgba } from '../../src/psd.mjs';
 import { createScene } from '../phase1/desktop/scene.mjs';
 import { readRuntime } from '../phase2a/stage-runtime.mjs';
 
-const [runtimeFile, serial = 'emulator-5554'] = process.argv.slice(2);
+const [runtimeFile, serial = 'emulator-5554', apkOverride, evidenceOverride, materialMode] = process.argv.slice(2);
+const textured = materialMode === '--textured';
 assert.match(serial, /^emulator-\d+$/);
 const sdk = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT || join(process.env.LOCALAPPDATA, 'Android', 'Sdk');
 const adb = join(sdk, 'platform-tools', process.platform === 'win32' ? 'adb.exe' : 'adb');
 const device = (...args) => execFileSync(adb, ['-s', serial, ...args], { timeout: 45000, maxBuffer: 24 * 1024 * 1024 });
 const shell = (...args) => device('shell', '-n', '-T', ...args).toString('utf8').trim();
 const app = 'local.live2d4psd.phase2a_rig_preview';
-const apk = fileURLToPath(new URL('../../.still2rig-psd/phase2a-android/build/app/outputs/flutter-apk/app-debug.apk', import.meta.url));
-const evidence = new URL('../../.still2rig-psd/phase6-qa/', import.meta.url);
+const apk = apkOverride ?? fileURLToPath(new URL('../../.still2rig-psd/phase2a-android/build/app/outputs/flutter-apk/app-debug.apk', import.meta.url));
+const evidence = evidenceOverride ? pathToFileURL(resolve(evidenceOverride) + sep) : new URL('../../.still2rig-psd/phase6-qa/', import.meta.url);
+await mkdir(evidence, { recursive: true });
 const { character, images } = await readRuntime(runtimeFile);
 const scene = createScene(character);
 
@@ -87,24 +89,27 @@ async function verifyFrame(name, pose, [left, top, right, bottom]) {
   const screen = readPngRgba(fileURLToPath(path));
   const sx = character.canvas.width / (right - left), sy = character.canvas.height / (bottom - top);
   const predict = expected(pose);
-  let pixels = 0, painted = 0, mismatches = 0, maxDelta = 0;
+  let pixels = 0, painted = 0, mismatches = 0, paintedMismatches = 0, maxDelta = 0;
   for (let y = top + 15; y < bottom - 15; y += 4) for (let x = left + 15; x < right - 15; x += 4) {
     const wx = (x - left + 0.5) * sx, wy = (y - top + 0.5) * sy;
     const want = predict(wx, wy);
-    const edges = [[-1, 0], [1, 0], [0, -1], [0, 1]].some(([dx, dy]) =>
-      distance(want.rgb, predict(wx + dx * sx * 1.5, wy + dy * sy * 1.5).rgb) > 0);
+    const edges = [[-1, 0], [1, 0], [0, -1], [0, 1]].some(([dx, dy]) => {
+      const nearby = predict(wx + dx * sx * 1.5, wy + dy * sy * 1.5);
+      if (!textured) return distance(want.rgb, nearby.rgb) > 0;
+      // Allow low gradients in textured art, while avoiding steep changes at fractional Android layout bounds.
+      return want.painted !== nearby.painted || distance(want.rgb, nearby.rgb) > 2;
+    });
     if (edges) continue;
     const offset = (y * screen.width + x) * 4;
     const delta = distance(want.rgb, screen.data.subarray(offset, offset + 3));
     pixels++;
     painted += Number(want.painted);
     mismatches += Number(delta > 3);
+    paintedMismatches += Number(want.painted && delta > 3);
     maxDelta = Math.max(maxDelta, delta);
   }
   const ratio = (pixels - mismatches) / pixels;
-  assert.ok(pixels > 500 && painted > 100 && ratio > 0.995,
-    JSON.stringify({ name, pixels, painted, mismatches, ratio, maxDelta }));
-  return { name, pixels, painted, mismatches, maxDelta };
+  return { name, pixels, painted, mismatches, paintedMismatches, ratio, maxDelta };
 }
 
 assert.equal(shell('getprop', 'sys.boot_completed'), '1');
@@ -127,6 +132,11 @@ try {
   const result = { serial, avd: device('emu', 'avd', 'name').toString().split(/\r?\n/)[0].trim(), rest, posed };
   await writeFile(new URL('android-results.json', evidence), JSON.stringify(result, null, 2));
   console.log(JSON.stringify(result, null, 2));
+  for (const frame of [rest, posed]) {
+    assert.ok(frame.pixels > 500 && frame.painted > 100 && frame.ratio > 0.995 &&
+      (!textured || (frame.painted - frame.paintedMismatches) / frame.painted > 0.995),
+      JSON.stringify(frame));
+  }
 } finally {
   shell('rm', '-f', dumpPath);
 }

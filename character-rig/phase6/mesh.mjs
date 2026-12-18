@@ -5,15 +5,32 @@ export const maxMeshTriangles = 8192;
 export const maxSceneVertices = 32768;
 export const maxMeshInfluences = 4;
 
-export function meshGrid(width, height, columns, rows) {
+function gridAxis(size, count, start, end) {
+  const before = Number(start > 0), after = Number(end < size);
+  const middle = count - before - after;
+  if (middle < 1) throw new Error('絵のある範囲の分割が足りません。');
+  return [...(before ? [0] : []), ...Array.from({ length: middle + 1 }, (_, i) => start + (end - start) * i / middle),
+    ...(after ? [size] : [])];
+}
+
+export function meshGrid(width, height, columns, rows, focus) {
   if (![columns, rows].every(n => Number.isInteger(n) && n >= 1 && n <= 63)) {
     throw new Error('横・縦の分割数は1〜63です。');
   }
+  const { x = 0, y = 0, width: spanX = width, height: spanY = height } = focus ?? {};
+  if (focus !== undefined && (!focus || ![x, y, spanX, spanY].every(Number.isInteger) ||
+      x < 0 || y < 0 || spanX <= 0 || spanY <= 0 || x + spanX > width || y + spanY > height ||
+      Object.keys(focus).length !== 4 || !['x', 'y', 'width', 'height'].every(key => Object.hasOwn(focus, key)))) {
+    throw new Error('メッシュの範囲が元の画像からはみ出しています。');
+  }
+  const xs = focus && gridAxis(width, columns, x, x + spanX);
+  const ys = focus && gridAxis(height, rows, y, y + spanY);
   const vertices = [], triangles = [];
   for (let row = 0; row <= rows; row++) {
     for (let column = 0; column <= columns; column++) {
       const u = column / columns, v = row / rows;
-      vertices.push({ x: u * width, y: v * height, u, v });
+      const localX = xs ? xs[column] : u * width, localY = ys ? ys[row] : v * height;
+      vertices.push({ x: localX, y: localY, u: focus ? localX / width : u, v: focus ? localY / height : v });
       if (row < rows && column < columns) {
         const a = row * (columns + 1) + column, b = a + columns + 1;
         triangles.push([a, a + 1, b], [a + 1, b + 1, b]);
@@ -34,10 +51,10 @@ export function normalizedWeights(weights) {
   return positive.map(({ boneId, value }) => ({ boneId, value: value / total })).filter(({ value }) => value > 0);
 }
 
-export function generateMesh(part, asset, columns, rows, boneId) {
+export function generateMesh(part, asset, columns, rows, boneId, focus) {
   if (!boneId) throw new Error('影響を与えるボーンを選んでください。');
-  const { vertices, triangles } = meshGrid(asset.width, asset.height, columns, rows);
-  return { id: 'mesh-' + crypto.randomUUID(), partId: part.id, assetId: asset.id, columns, rows,
+  const { vertices, triangles } = meshGrid(asset.width, asset.height, columns, rows, focus);
+  return { id: 'mesh-' + crypto.randomUUID(), partId: part.id, assetId: asset.id, columns, rows, ...(focus && { focus }),
     vertices: vertices.map(vertex => ({ ...vertex, weights: [{ boneId, value: 1 }] })), triangles };
 }
 

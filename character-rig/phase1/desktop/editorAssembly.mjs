@@ -1,6 +1,9 @@
 import { acceptAssembly, planAssembly, refineAssembly } from '../../phase-r2/assembly.mjs';
 import { placementKey } from '../../phase-r2/state.mjs';
-import { jointKey, moveRestJoints, restGeometry } from '../../phase4/rig.mjs';
+import { acceptDeformation, planDeformation } from '../../phase-r3/deformation.mjs';
+import { sourceAlphaBounds } from '../../phase-r3/evidence.mjs';
+import { jointKey, moveRestJoints, restGeometry, transformPartBetween } from '../../phase4/rig.mjs';
+import { poseWorld } from '../../phase5/posePins.mjs';
 import { detectOriginalPose } from './rigPoseDetection.mjs';
 import { rigLines } from './editorRig.mjs';
 
@@ -18,31 +21,45 @@ function canAdjustJoints(plan) {
     !current.poseLimits && !current.parts.some(part => part.meshId) && !Object.keys(plan.base.savedPoseRecords ?? {}).length);
 }
 
-function rasterize(asset, source) {
+function rasterize(asset, source, sampleMotion, measureBounds) {
   if (!source) return null;
   const factor = Math.min(1, 160 / Math.max(asset.width, asset.height));
   const width = Math.max(1, Math.round(asset.width * factor)), height = Math.max(1, Math.round(asset.height * factor));
   const context = new OffscreenCanvas(width, height).getContext('2d', { willReadFrequently: true });
+  if (sampleMotion) context.imageSmoothingEnabled = false;
   context.drawImage(source, 0, 0, width, height);
-  return { width, height, imageWidth: asset.width, imageHeight: asset.height,
+  const raster = { width, height, imageWidth: asset.width, imageHeight: asset.height,
     data: context.getImageData(0, 0, width, height).data };
+  if (measureBounds) {
+    const native = new OffscreenCanvas(asset.width, Math.min(asset.height, 128)).getContext('2d', { willReadFrequently: true });
+    raster.meshBounds = sourceAlphaBounds(asset.width, asset.height, (top, rows) => {
+      native.clearRect(0, 0, asset.width, rows);
+      native.drawImage(source, 0, top, asset.width, rows, 0, 0, asset.width, rows);
+      return native.getImageData(0, 0, asset.width, rows).data;
+    });
+  }
+  return raster;
 }
 
 export function createEditorAssembly(api) {
   let plan, abort, compare = false, jointsMode = false, drag, jointDraft, partDraft, selected;
+  let motion = false, motionRest, motionPose = 0;
   const active = () => Boolean(plan);
 
   function refreshPanel() {
     el('review').hidden = !plan && !abort;
     el('compare').hidden = !plan;
     el('compare').setAttribute('aria-pressed', String(compare));
-    el('joints').hidden = !plan?.result.present.bones?.length;
+    el('joints').hidden = motion || !plan?.result.present.bones?.length;
+    el('motion-preview').hidden = true;
+    el('front').hidden = el('back').hidden = motion;
     el('joints').textContent = canAdjustJoints(plan) ? '関節を調整する' : '骨格を確認する';
     el('joints').setAttribute('aria-pressed', String(jointsMode));
     el('joint-help').hidden = !jointsMode || !canAdjustJoints(plan);
     el('apply').hidden = !plan || plan.base === plan.result;
     el('close').textContent = abort ? '中止' : '閉じる';
     if (!plan) return;
+    if (motion) { refreshMotionPanel(); return; }
     const target = plan.result.present.parts.find(part => part.id === selected);
     el('front').disabled = el('back').disabled = !target || target.locked;
     const count = plan.rows.filter(row => row.assignment === 'assigned').length;
@@ -65,20 +82,50 @@ export function createEditorAssembly(api) {
     }));
   }
 
+  function refreshMotionPanel() {
+    const count = plan.rows.filter(row => row.mode === 'mesh').length;
+    const held = plan.rows.filter(row => row.mode === 'held').length;
+    el('summary').textContent = `曲がり方を確認できた素材 ${count}枚。確認が必要な素材 ${held}枚。`;
+    el('list').replaceChildren(...plan.rows.map(row => {
+      const item = document.createElement('li'), button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = row.name;
+      button.setAttribute('aria-pressed', String(row.id === selected));
+      button.onclick = () => { selected = row.id; motionPose = 0; refreshPanel(); api.draw(); };
+      item.append(button, document.createTextNode(' ' + (row.reason ??
+        (row.mode === 'mesh' ? '曲げる設定を確認できます。' : '今の設定を使用します。'))));
+      return item;
+    }));
+    const samples = plan.rows.find(row => row.id === selected && row.mode === 'mesh')?.diagnostics ?? [];
+    const select = el('motion-pose');
+    select.replaceChildren(...samples.map((sample, i) => {
+      const reached = sample.limited ? `（約${Math.round(sample.actual)}°）` : '';
+      const caution = sample.stretch && (sample.stretch[0] < 0.5 || sample.stretch[1] > 2) ? '　形を確認' : '';
+      const option = new Option(sample.label + reached + caution, i);
+      option.disabled = !sample.pose;
+      return option;
+    }));
+    select.value = motionPose;
+    el('motion-preview').hidden = !samples.length;
+  }
+
   function dismiss() {
     plan = drag = partDraft = jointDraft = undefined;
     selected = undefined;
-    compare = jointsMode = false;
+    compare = jointsMode = motion = false;
+    motionRest = undefined;
+    motionPose = 0;
     refreshPanel();
   }
 
-  async function start(target) {
+  async function start(target, deform = false) {
     if (abort || plan || !api.begin()) return;
     await api.operation(async () => {
       const controller = new AbortController();
       abort = controller;
+      motion = deform;
       const { signal } = controller, project = api.project();
-      el('summary').textContent = '原画と素材を照合しています。';
+      el('summary').textContent = motion ? '素材が曲がる場所と動きを確認しています。' : '原画と素材を照合しています。';
       el('list').replaceChildren();
       refreshPanel();
       try {
@@ -88,13 +135,15 @@ export function createEditorAssembly(api) {
         for (const id of ids) {
           signal.throwIfAborted();
           await nextFrame();
-          const raster = rasterize(project.assets[id], api.source(id));
+          const raster = rasterize(project.assets[id], api.source(id), motion, motion && id !== project.present.original?.assetId);
           if (raster) rasters.set(id, raster);
         }
-        plan = await planAssembly(project, { rasters, detect: detectOriginalPose, signal,
+        const prepare = motion ? planDeformation : planAssembly;
+        plan = await prepare(project, { rasters, detect: detectOriginalPose, signal,
           targetIds: target ? [target] : undefined, onPart: nextFrame });
-        selected = plan.rows.find(row => row.assignment === 'unresolved')?.id ?? plan.rows[0]?.id;
-        api.status('組み立て結果を確認してください。');
+        selected = plan.rows.find(row => motion ? row.mode === 'mesh' : row.assignment === 'unresolved')?.id ?? plan.rows[0]?.id;
+        if (motion && plan.result.present.bones?.length) motionRest = restGeometry(plan.result.present);
+        api.status(motion ? '素材の曲がり方を確認してください。' : '組み立て結果を確認してください。');
       } finally {
         abort = undefined;
         refreshPanel();
@@ -104,6 +153,16 @@ export function createEditorAssembly(api) {
 
   function frame() {
     if (!plan) return null;
+    if (motion) {
+      const base = plan.result.present;
+      const pose = plan.rows.find(row => row.id === selected && row.mode === 'mesh')?.diagnostics?.[motionPose]?.pose;
+      const world = motionRest && pose && poseWorld({ ...base, trialPose: pose }, motionRest.graph);
+      const parts = world ? base.parts.map(part => part.boneId == null ? part :
+        transformPartBetween(part, motionRest.world.get(part.boneId), world.get(part.boneId))) : base.parts;
+      const state = { ...base, parts, ...(base.original && { original: { ...base.original, visible: compare, layer: 'front', opacity: 0.55 } }) };
+      return { state, project: plan.result, selected, tool: { mode: 'pose-preview' }, meshDisplay: { hideTriangleOverlay: true },
+        meshPose: world && { parts: base.parts, rest: motionRest.world, world } };
+    }
     const base = jointDraft ?? plan.result.present;
     const state = { ...base, parts: partDraft ? base.parts.map(part => part.id === partDraft.id ? partDraft : part) : base.parts };
     if (state.original) state.original = { ...state.original, visible: compare, layer: 'front', opacity: 0.55 };
@@ -120,6 +179,9 @@ export function createEditorAssembly(api) {
 
   el('start').onclick = () => start();
   el('retry').onclick = () => start(api.selected());
+  el('motion').onclick = () => start(undefined, true);
+  el('motion-retry').onclick = () => start(api.selected(), true);
+  el('motion-pose').onchange = () => { motionPose = Number(el('motion-pose').value); api.draw(); };
   el('compare').onclick = () => { compare = !compare; refreshPanel(); api.draw(); };
   el('joints').onclick = () => { jointsMode = !jointsMode; refreshPanel(); api.draw(); };
   for (const [button, direction] of [['front', 1], ['back', -1]]) {
@@ -142,18 +204,19 @@ export function createEditorAssembly(api) {
     try {
       const chosenPart = selected;
       api.cancelPointer();
-      const next = acceptAssembly(api.project(), plan);
+      const next = (motion ? acceptDeformation : acceptAssembly)(api.project(), plan);
+      const message = motion ? '動かす設定を確定しました。' : '組み立て結果を確定しました。';
       dismiss();
       api.adopt(next);
       if (chosenPart) api.select(chosenPart);
-      api.status('組み立て結果を確定しました。');
+      api.status(message);
     } catch (error) { api.status(error.message); }
   };
 
   return {
     active, frame,
-    select(id) { selected = id; refreshPanel(); api.draw(); },
-    previewPart(part) { partDraft = part; api.draw(); },
+    select(id) { selected = id; motionPose = 0; refreshPanel(); api.draw(); },
+    previewPart(part) { if (!motion) { partDraft = part; api.draw(); } },
     finishPart(commit) {
       const next = partDraft;
       partDraft = undefined;

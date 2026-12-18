@@ -34,7 +34,8 @@ const selectedPart = () => project.present.parts.find(part => part.id === select
 const selectedGroup = () => project.present.groups.find(group => group.id === selection);
 const canSplit = part => Boolean(project.present.original && part);
 const busyButtons = ['new', 'open', 'save', 'export', 'import-original', 'import-parts', 'group',
-  'ai-part-materials-preview', 'select-recent-parts', 'import-layered-materials', 'open-saved-parts-folder', 'ai-split-part', 'assembly-start', 'assembly-retry'];
+  'ai-part-materials-preview', 'select-recent-parts', 'import-layered-materials', 'open-saved-parts-folder', 'ai-split-part',
+  'assembly-start', 'assembly-retry', 'assembly-motion', 'assembly-motion-retry'];
 
 async function automaticallyPlaceBones(asset) {
   status('原画の関節を検出しています。');
@@ -74,7 +75,7 @@ async function automaticallyPlaceBones(asset) {
 function draw() {
   const review = assembly?.frame();
   if (review) {
-    canvas.render(review.state, review.project.assets, review.selected, review.tool, review.project);
+    canvas.render(review.state, review.project.assets, review.selected, review.tool, review.project, review.meshPose, review.meshDisplay);
     return;
   }
   const state = preview ? { ...project.present, parts: project.present.parts
@@ -150,6 +151,8 @@ function lockActions() {
   for (const id of busyButtons) el(id).disabled = busy || editing;
   el('assembly-start').disabled ||= !project.present.parts.some(part => part.visible);
   el('assembly-retry').disabled ||= !selectedPart()?.visible;
+  el('assembly-motion').disabled ||= !project.present.bones?.length || !project.present.parts.some(part => part.visible);
+  el('assembly-motion-retry').disabled ||= !project.present.bones?.length || !selectedPart()?.visible;
   for (const button of document.querySelectorAll('[data-mode], [data-rig-mode]')) button.disabled = reviewing;
   el('ai-split-part').hidden = !canSplit(selectedPart());
   el('undo').disabled = busy || editing || project.past.length === 0;

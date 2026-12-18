@@ -83,6 +83,7 @@ export function validateAssemblyState(state, version) {
   for (const [id, entry] of Object.entries(data.parts)) {
     const tag = entry?.tag;
     const swing = entry?.swing;
+    const deformation = entry?.deformation;
     if (!parts.has(id) || !idPattern.test(id) || !isRecord(entry) ||
         (entry.placement !== undefined && (typeof entry.placement !== 'string' || entry.placement.length > 600)) ||
         (entry.matchImage !== undefined && typeof entry.matchImage !== 'boolean') ||
@@ -94,7 +95,10 @@ export function validateAssemblyState(state, version) {
           (tag.group !== undefined && (typeof tag.group !== 'string' || tag.group.length > 190)))) ||
         (entry.influences !== undefined && (!Array.isArray(entry.influences) || entry.influences.length > 8 ||
           entry.influences.some(bone => !bones.has(bone)) || new Set(entry.influences).size !== entry.influences.length)) ||
-        (swing !== undefined && (!isRecord(swing) || !bones.has(swing.parentId) || !isPoint(swing.root) || !isPoint(swing.tip)))) {
+        (swing !== undefined && (!isRecord(swing) || !bones.has(swing.parentId) || !isPoint(swing.root) || !isPoint(swing.tip))) ||
+        (deformation !== undefined && (!isRecord(deformation) || typeof deformation.meshId !== 'string' ||
+          !idPattern.test(deformation.meshId) || typeof deformation.input !== 'string' || !hashPattern.test(deformation.input) ||
+          typeof deformation.output !== 'string' || !hashPattern.test(deformation.output)))) {
       throw new Error('パーツの組み立て情報が不正です。');
     }
   }

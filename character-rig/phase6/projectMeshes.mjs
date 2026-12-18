@@ -48,7 +48,7 @@ export function verifyProjectMeshes(project) {
         !Array.isArray(mesh.vertices) || !Array.isArray(mesh.triangles)) throw new Error('メッシュの保存内容が不正です。');
     vertices += mesh.vertices.length;
     if (vertices > maxStoredVertices) throw new Error('履歴を含むメッシュ頂点は262,144点までです。');
-    const grid = meshGrid(asset.width, asset.height, mesh.columns, mesh.rows);
+    const grid = meshGrid(asset.width, asset.height, mesh.columns, mesh.rows, mesh.focus);
     if (grid.vertices.length !== mesh.vertices.length || grid.triangles.length !== mesh.triangles.length ||
         mesh.triangles.some((face, i) => !Array.isArray(face) || face.length !== 3 ||
           grid.triangles[i].some((vertex, j) => vertex !== face[j]))) throw new Error('メッシュの三角形が不正です。');

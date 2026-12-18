@@ -33,6 +33,7 @@
       <div class="actions">
         <button id="assembly-compare" type="button" aria-pressed="false">原画と比較する</button>
         <button id="assembly-joints" type="button" aria-pressed="false">関節を調整する</button>
+        <label id="assembly-motion-preview" hidden>曲がり方を確認する <select id="assembly-motion-pose"></select></label>
         <button id="assembly-apply" type="button">結果を確定する</button>
         <button id="assembly-close" type="button">閉じる</button>
       </div>
@@ -73,6 +74,8 @@
       <div class="actions">
         <button id="assembly-start" type="button">自動で組み立てる</button>
         <button id="assembly-retry" type="button" disabled>選んだ部位だけやり直す</button>
+        <button id="assembly-motion" type="button">動かす設定を自動作成する</button>
+        <button id="assembly-motion-retry" type="button" disabled>選んだ素材の動きだけやり直す</button>
       </div>
       <div id="layers"></div>
       <section id="bone-tools-left" hidden>

@@ -271,8 +271,10 @@ export async function createEditorCanvas(viewport, callbacks) {
       }
       report.flipped += warnings.flipped.length;
       report.collapsed += warnings.collapsed.length;
-      if (warnings.flipped.length) drawTriangles(skin.positions, skin.indices, warnings.flipped, 0xff512e, 0.95, true);
-      if (warnings.collapsed.length) drawTriangles(skin.positions, skin.indices, warnings.collapsed, 0xffce57, 0.95);
+      if (!meshDisplay?.hideTriangleOverlay) {
+        if (warnings.flipped.length) drawTriangles(skin.positions, skin.indices, warnings.flipped, 0xff512e, 0.95, true);
+        if (warnings.collapsed.length) drawTriangles(skin.positions, skin.indices, warnings.collapsed, 0xffce57, 0.95);
+      }
       if (active && (meshDisplay?.pick || meshDisplay?.heat)) {
         for (const [i, vertex] of mesh.vertices.entries()) {
           const picked = meshDisplay.selected.has(i);
