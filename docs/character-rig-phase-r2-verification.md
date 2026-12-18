@@ -1,6 +1,6 @@
 # Phase R2 実装・検証記録
 
-R1の基準は `50fc896d484c62790cf7ae411ffbfc7588b155b5`。`feature/character-rig-v2` にR1の26ファイルをコミット・Pushし、再取得後にローカルHEAD、取得した参照、追跡参照が一致した。R2の変更は作業ツリーに保持している。 [Phase R2 実装計画](character-rig-phase-r2-plan.md)
+R1の基準は `50fc896d484c62790cf7ae411ffbfc7588b155b5`。R2の実装は `7ce8ad6`（`feat: add automated character assembly and bone assignment`）に保存した。R2の実装・自動検証は承認済み。自動配置・割り当ての品質改善はR4へ、大規模PSDの読み込み改善は専用工程へ引き継ぐ。R3の実装着手は別途承認を待つ。 [Phase R2 実装計画](character-rig-phase-r2-plan.md)
 
 ## 操作
 
@@ -23,6 +23,8 @@ R1の基準は `50fc896d484c62790cf7ae411ffbfc7588b155b5`。`feature/character-r
 髪・衣服用の補助ボーンはR2で生成していない。影響候補と基準姿勢はR3で使う編集情報であり、Flutter用書き出しには確定した絵・骨格・既存の変形とポーズだけを渡す。計算中の画像照合と骨格生成はローカル処理。
 
 ## 合成素材と回帰の検証
+
+R2のPush前に `npm run check` を再実行し、256件と自己診断6項目がすべて成功した。
 
 | 検証 | 結果 |
 | --- | --- |
