@@ -371,11 +371,42 @@ try {
   });
   await page.locator('#parts-file').setInputFiles({ name: '透明.webp', mimeType: 'image/webp', buffer: Buffer.from(webp, 'base64') });
   await page.locator('#layers').getByRole('button', { name: '透明', exact: true }).waitFor();
+  let scopedRepair = false;
+  if (process.argv.includes('--scoped-repair')) {
+    const raw = encodePngRgba(fixture(512, 512, [25, 140, 180]));
+    const source = checkedPng(raw.toString('base64'));
+    const before = counts.length;
+    await page.evaluate(async ({ data, hash }) => {
+      const { createPartMaterialDialog } = await import('/editorPartGeneration.mjs');
+      const asset = { name: '試験素材.png', width: 512, height: 512, mime: 'image/png', data, sha256: hash };
+      const current = { id: 'project-' + crypto.randomUUID(), original: asset, canvas: { width: 512, height: 512 }, hasParts: true, hasBones: true };
+      const dialog = createPartMaterialDialog({ current: () => current, isRepairCurrent: () => true,
+        async adoptRepair(scope, candidate) {
+          window.r4MockAdopted = scope.id === candidate.repairSource?.id && scope.asset.sha256 === candidate.repairSource.sha256;
+          return window.r4MockAdopted;
+        } });
+      const values = new Uint8Array(512 * 512);
+      values[4] = 255;
+      await dialog.openRepair({ id: 'part-' + crypto.randomUUID(), name: '左手の補完試験', partId: 'body-3', asset },
+        { width: 512, height: 512, values });
+    }, { data: raw.toString('base64'), hash: source.sha256 });
+    await ui('scoped-repair').getByRole('img').waitFor();
+    await ui('quote').click();
+    await ui('start').waitFor();
+    assert.match(await ui('price').textContent(), /選んだパーツ画像、表示した補完範囲/);
+    assert.equal(counts.length, before);
+    await ui('start').click();
+    await ui('list').getByRole('checkbox', { name: '左手の補完試験', exact: true }).check();
+    await ui('adopt').click();
+    await page.waitForFunction(() => window.r4MockAdopted === true);
+    assert.equal(counts.length, before + 1);
+    scopedRepair = true;
+  }
   assert.deepEqual(errors, []);
   assert.equal(page.context().pages().length, 1);
   console.log(JSON.stringify({ chrome: browser.version(), sameTab: true, mockImageCalls: counts.length,
     bodyHairClothes: true, priceApproval: true, individualRetry: true, splitWithUndoRedo: true,
-    scopedReuse: true, completion: true, maskCalls, savedAndOpened: true, pngPsdWebp: true, flutterExport: true,
+    scopedReuse: true, completion: true, scopedRepair, maskCalls, savedAndOpened: true, pngPsdWebp: true, flutterExport: true,
     evidence: fileURLToPath(evidence) }));
 } finally {
   await browser?.close();

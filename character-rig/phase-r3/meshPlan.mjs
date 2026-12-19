@@ -26,7 +26,7 @@ function crossesBand(frame, asset, focus, [a, b], columns, rows) {
   return Math.max(column, row) <= squared * 0.75;
 }
 
-export function* meshOptions(part, asset, evidence, geometry, remaining, focus) {
+export function* meshOptions(part, asset, evidence, geometry, remaining, focus, fractions = [0.3, 0.4, 0.55, 0.7]) {
   const frame = imageTransform(part);
   const [start, joint, end] = evidence.points;
   const { a, b } = evidence.chain;
@@ -37,7 +37,7 @@ export function* meshOptions(part, asset, evidence, geometry, remaining, focus) 
   // Read each allowed density from smallest to largest. Try broader transitions only when the narrow transition is insufficient.
   for (const [columns, rows] of sizes) {
     if ((columns + 1) * (rows + 1) > remaining) break;
-    for (const fraction of [0.3, 0.4, 0.55, 0.7]) {
+    for (const fraction of fractions) {
       const band = bendBand(start, joint, end, fraction);
       if (!crossesBand(frame, asset, focus, band, columns, rows)) continue;
       const mesh = generateMesh(part, asset, columns, rows, a.id, focus);

@@ -1,4 +1,4 @@
-import { base64ToBytes, bytesToBase64 } from '../../phase2a/project.mjs';
+import { base64ToBytes, bytesToBase64, sha256 } from '../../phase2a/project.mjs';
 import { aspectRatios, bodyParts, countConflict, maximumSplit, partOptions, splitTargets, templateFor } from '../../phase2c/partPrompts.mjs';
 import { createHairControls } from './editorHairParts.mjs';
 
@@ -117,7 +117,8 @@ export function createPartMaterialDialog(api) {
   const noteConnection = text => { el('connection-status').textContent = text; };
   let session, available = false, mode, quote, currentJob, operation = false, reviewing = false, timer;
   let stage = 'body', split, splitPicture, retryTargets, sent;
-  let completionBatch;
+  let completionBatch, repairScope, quotedRepair;
+  const scopedJobs = new Map();
   let promptEdits = new Map(), conflict;
   let review = [], previousCandidates = [], originalImage, reviewCanvas, context, failed = [];
   let previewAdopted = [];
@@ -152,8 +153,8 @@ export function createPartMaterialDialog(api) {
     for (const name of ['original', 'options', 'quote']) el(name + '-step').hidden = step !== name;
     el('key-step').hidden = !(step === 'key' || (step === 'original' && session && !available));
     const scoped = !completing && stage !== 'split' && Boolean(sourcePart());
-    el('stages').hidden = scoped || completing || (step !== 'options' && step !== 'review');
-    el('complete-parts').hidden = !api.current().original || !['options', 'review'].includes(step) || completing;
+    el('stages').hidden = scoped || Boolean(repairScope) || completing || (step !== 'options' && step !== 'review');
+    el('complete-parts').hidden = !api.current().original || Boolean(repairScope) || !['options', 'review'].includes(step) || completing;
     el('complete-parts').disabled = operation;
     el('complete-parts').setAttribute('aria-pressed', String(completing));
     el('complete-help').hidden = el('complete-list').hidden = !completing;
@@ -166,8 +167,8 @@ export function createPartMaterialDialog(api) {
       el(button).setAttribute('aria-pressed', String(selected));
       el(button).disabled = operation;
     }
-    el('targets').hidden = completing || ['hair', 'split'].includes(stage) || Boolean(retryTargets);
-    el('part-choices').hidden = completing || scoped || stage !== 'legacy' || Boolean(retryTargets);
+    el('targets').hidden = Boolean(repairScope) || completing || ['hair', 'split'].includes(stage) || Boolean(retryTargets);
+    el('part-choices').hidden = Boolean(repairScope) || completing || scoped || stage !== 'legacy' || Boolean(retryTargets);
     el('body-settings').hidden = stage !== 'body' || Boolean(retryTargets);
     el('hair-settings').hidden = stage !== 'hair' || Boolean(retryTargets);
     el('split-settings').hidden = stage !== 'split' || Boolean(retryTargets);
@@ -178,16 +179,16 @@ export function createPartMaterialDialog(api) {
       if (row.remove) row.remove.hidden = !selectedRows.some(item => item !== row && item.partId === row.partId);
     }
     el('quote').disabled = operation || !available || (completing ? completionCount === 0 :
-      !api.current().original || (stage === 'legacy' && !retryTargets && selectedRows.length === 0));
+      !api.current().original || (!repairScope && stage === 'legacy' && !retryTargets && selectedRows.length === 0));
     if (step === 'options') {
       const count = retryTargets ? countTargetParts(retryTargets)
         : stage === 'hair' ? hair.read().filter(item => item.count > 0).length
           : stage === 'split' ? 1 : selectedRows.length;
       const summary = completing ? '選択中：' + completionCount + '／' + completionBatch.images.length + '枚'
-        : '選択中の部位：' + count + '部位';
+        : '選択中の部位：' + (repairScope ? 1 : count) + '部位';
       if (el('selected-count').textContent !== summary) el('selected-count').textContent = summary;
     }
-    el('reference').disabled = stage === 'split' || completing;
+    el('reference').disabled = Boolean(repairScope) || stage === 'split' || completing;
     el('manual').hidden = step !== 'key';
     for (const item of el('ai').querySelectorAll('[data-materials-step]')) {
       const active = item.dataset.materialsStep === (step === 'key' ? 'options' : step);
@@ -349,6 +350,8 @@ export function createPartMaterialDialog(api) {
   }
 
   function selectStage(next) {
+    repairScope = undefined;
+    el('scoped-repair').hidden = true;
     const fixed = next !== 'split' && sourcePart();
     if (fixed) next = bodyParts.includes(fixed) || ['body-7', 'body-8'].includes(fixed.id) ? 'body' : 'legacy';
     stage = next;
@@ -626,7 +629,7 @@ export function createPartMaterialDialog(api) {
       if (!image.background) seen.add(image.source.sha256);
       if (!image.background && !duplicate) valid.add(task.slot ?? task.name);
       const source = { ...image.source, stage: result.stage, jobId: result.id, part: task.part,
-        slot: task.slot ?? String(result.tasks.indexOf(task) + 1), parentPartId: result.split?.id, referenceImageSha256: result.referenceSha256 };
+        slot: task.slot ?? String(result.tasks.indexOf(task) + 1), parentPartId: result.repairSource?.id ?? result.split?.id, referenceImageSha256: result.referenceSha256 };
       const added = adopted.some(item => item.jobId === source.jobId && item.slot === source.slot && item.sha256 === source.sha256);
       if (added) return null;
       const blob = await request('/jobs/' + result.id + '/images/' + image.file, { image: true });
@@ -636,7 +639,7 @@ export function createPartMaterialDialog(api) {
       const name = task.method === 'decompose' ? image.background ? '背景' : task.name + ' ' + image.index
         : task.images.length > 1 ? task.name + ' 候補' + (index + 1) : task.name;
       return { ...image, ...frame, placementHint: frame, source, data, name, picture: shown, selected: false, duplicate,
-        stage: result.stage, jobId: result.id, projectId: result.projectId, task };
+        stage: result.stage, jobId: result.id, projectId: result.projectId, task, repairSource: result.repairSource };
     })));
     const removed = result.tasks.filter(candidatesRemoved).length;
     failed = result.tasks.filter(task => !candidatesRemoved(task) && !valid.has(task.slot ?? task.name))
@@ -682,6 +685,8 @@ export function createPartMaterialDialog(api) {
   }
 
   async function open(modeName, sourcePart) {
+    repairScope = undefined;
+    el('scoped-repair').hidden = true;
     mode = modeName;
     if (sourcePart) {
       split = sourcePart;
@@ -1070,16 +1075,24 @@ export function createPartMaterialDialog(api) {
     clearQuote();
     const current = api.current(), resolution = el('resolution').value;
     const batch = completionBatch;
-    const targets = batch ? batch.images.filter(image => batch.selected.has(image.file)) : targetsFor(workStage);
+    const scope = repairScope;
+    if (scope && !api.isRepairCurrent(scope)) throw new Error('素材が変わりました。動きをチェックし直してください。');
+    const targets = scope ? [{ id: scope.partId, name: scope.name, method: 'repair', slot: '1',
+      prompt: '透過画像の指定範囲にある継ぎ目だけを補ってください。元の形と色を保ち、白いマスクの範囲外は変更しないでください。' }]
+      : batch ? batch.images.filter(image => batch.selected.has(image.file)) : targetsFor(workStage);
     if (batch && !targets.length) throw new Error('補うパーツを選んでください。');
-    const post = batch ? { projectId: current.id, inputSha256: current.original?.sha256, resolution, completionSource: batch.id, sourceFiles: targets.map(image => image.file) }
+    const post = scope ? { image: scope.asset.data, mask: scope.maskData, inputSha256: current.original.sha256,
+      projectId: current.id, resolution, aspectRatio: scope.ratio, stage: 'legacy', targets,
+      placement: { left: 0, top: 0, width: scope.asset.width, height: scope.asset.height }, repairSource: scope.source }
+      : batch ? { projectId: current.id, inputSha256: current.original?.sha256, resolution, completionSource: batch.id, sourceFiles: targets.map(image => image.file) }
       : await prepareQuote(current, workStage, targets, resolution);
     sent = batch ? [] : targets;
     quote = await request('/quote', { post });
+    quotedRepair = scope;
     context = current;
     const partsSummary = batch ? '補うパーツ（' + targets.length + '枚）　' + targets.map(target => target.name).join('、')
       : '作る部位（' + countTargetParts(targets) + '部位）　' + targets.map(target => target.name).join('、');
-    const sentItems = batch ? '選んだパーツ画像と補完の指示'
+    const sentItems = scope ? '選んだパーツ画像、表示した補完範囲の白黒画像、補完の指示' : batch ? '選んだパーツ画像と補完の指示'
       : ['原画', post.reference && '参照画像', post.mask && '補完範囲の白黒画像', '生成の指示'].filter(Boolean).join('・');
     const dailyUsage = [];
     if (quote.budget !== null) dailyUsage.push(usd(quote.used) + '／' + usd(quote.budget));
@@ -1110,13 +1123,14 @@ export function createPartMaterialDialog(api) {
   el('quote').onclick = () => attempt(() => quoteStage(stage));
   el('start').onclick = async () => {
     if (!quote?.allowed || operation) return;
-    const id = quote.id;
+    const id = quote.id, approvedScope = quotedRepair;
     try {
       setBusy(true);
       const current = api.current();
       if (current.id !== context.id || current.original?.sha256 !== context.original?.sha256 ||
           current.canvas.width !== context.canvas.width || current.canvas.height !== context.canvas.height ||
-          (stage === 'split' && api.splitSource?.(split.id, false)?.signature !== split.signature)) {
+          (stage === 'split' && api.splitSource?.(split.id, false)?.signature !== split.signature) ||
+          (approvedScope && (repairScope !== approvedScope || !api.isRepairCurrent(approvedScope)))) {
         clearQuote();
         throw new Error('原画か制作範囲が変わりました。料金を確認し直してください。');
       }
@@ -1125,6 +1139,10 @@ export function createPartMaterialDialog(api) {
       if (sentTargets.size > 16) sentTargets.delete(sentTargets.keys().next().value);
       previousCandidates = review.filter(candidate => !candidate.adopted && candidate.projectId === current.id);
       const job = await request('/start', { post: { id } });
+      if (approvedScope && job.repairSource) {
+        scopedJobs.set(job.id, approvedScope);
+        if (scopedJobs.size > 16) scopedJobs.delete(scopedJobs.keys().next().value);
+      }
       quote = null;
       await showJob(job);
     } catch (error) { setBusy(false); note(error.message); }
@@ -1187,6 +1205,17 @@ export function createPartMaterialDialog(api) {
     const chosen = review.filter(candidate => candidate.selected && canAdopt(candidate));
     if (!chosen.length) return;
     const current = api.current();
+    if (chosen.some(candidate => candidate.repairSource)) {
+      const [candidate] = chosen, source = candidate.repairSource;
+      const scope = scopedJobs.get(candidate.jobId);
+      if (chosen.length !== 1 || !source || !scope || !api.isRepairCurrent(scope) ||
+        candidate.projectId !== current.id || candidate.source.inputSha256 !== current.original?.sha256 ||
+        source.id !== scope.source.id || source.sha256 !== scope.source.sha256 || source.maskSha256 !== scope.source.maskSha256) {
+        throw new Error('元の素材または補完範囲を確認できません。動きをチェックし直してください。');
+      }
+      if (await api.adoptRepair(scope, candidate)) { scopedJobs.delete(candidate.jobId); dialog.close(); }
+      return;
+    }
     const mismatched = chosen.some(candidate => candidate.jobId && (current.id !== candidate.projectId ||
       current.original?.sha256 !== candidate.source.inputSha256));
     if (mismatched || !context || current.id !== context.id || current.original?.sha256 !== context.original?.sha256 ||
@@ -1214,6 +1243,37 @@ export function createPartMaterialDialog(api) {
   return {
     open,
     openFolderPicker,
+    async openRepair(scope, mask) {
+      const ratio = aspectRatios.find(value => {
+        const [w, h] = value.split(':').map(Number);
+        return Math.abs(scope.asset.width / scope.asset.height / (w / h) - 1) <= 0.012;
+      });
+      if (!ratio || scope.asset.mime !== 'image/png' || Math.min(scope.asset.width, scope.asset.height) < 512 ||
+        scope.asset.width * scope.asset.height > 2048 * 2048 || !partOptions.some(part => part.id === scope.partId)) {
+        throw new Error('この絵は原寸で補う条件に合いません。素材を手直ししてください。');
+      }
+      const canvas = new OffscreenCanvas(mask.width, mask.height), ctx = canvas.getContext('2d');
+      const bitmap = ctx.createImageData(mask.width, mask.height);
+      for (let i = 0; i < mask.values.length; i++) bitmap.data.set([mask.values[i], mask.values[i], mask.values[i], 255], i * 4);
+      ctx.putImageData(bitmap, 0, 0);
+      const bytes = new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer());
+      if (!api.isRepairCurrent(scope)) throw new Error('素材が変わりました。');
+      await open('ai');
+      if (!dialog.open || activeStates.has(currentJob?.status)) return false;
+      selectStage('legacy');
+      repairScope = { ...scope, ratio, maskData: bytesToBase64(bytes),
+        source: { id: scope.id, sha256: scope.asset.sha256, maskSha256: await sha256(bytes) } };
+      el('choose-title').textContent = '不足部分を補う素材　' + scope.name;
+      const preview = node('img');
+      preview.src = 'data:image/png;base64,' + repairScope.maskData;
+      preview.alt = '白い範囲だけ描き足す候補';
+      preview.width = 160;
+      const label = node('p', '白い範囲を補います。料金を確認してから生成を開始してください。');
+      el('scoped-repair').replaceChildren(preview, label);
+      el('scoped-repair').hidden = false;
+      showNext();
+      return true;
+    },
     async openRecentParts() {
       await open('ai');
       if (!dialog.open) return;

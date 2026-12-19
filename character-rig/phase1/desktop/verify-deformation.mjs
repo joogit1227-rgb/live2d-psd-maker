@@ -8,7 +8,9 @@ import { createServer } from 'vite';
 import { readRuntime } from '../../phase2a/stage-runtime.mjs';
 import { createScene } from './scene.mjs';
 
-const [input, poseSamples] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const [input, poseSamples] = args.filter(arg => arg !== '--repair');
+const verifyRepair = args.includes('--repair');
 assert.ok(input, 'Usage: node verify-deformation.mjs path/to/verified-input.rigproject');
 const root = fileURLToPath(new URL('.', import.meta.url));
 const evidence = new URL(`../../../.still2rig-psd/phase-r3-chrome-${Date.now()}/`, import.meta.url);
@@ -93,6 +95,40 @@ try {
   assert.equal(await el('assembly-list').locator('li').count(), 1);
   assert.equal(await el('assembly-apply').isVisible(), false);
   await el('assembly-close').click();
+  let repaired;
+  if (verifyRepair) {
+    await el('assembly-diagnose').click();
+    await expectStatus('動きのチェックが終わりました');
+    const issueText = await el('assembly-list').textContent();
+    await el('assembly-repair').click();
+    await expectStatus('修正候補を確かめてから確定してください');
+    await el('fit').click();
+    await pose.selectOption({ label: (await pose.locator('option:enabled').filter({ hasText: /^90°/ }).textContent()).trim() });
+    await el('assembly-repair-compare').click();
+    assert.equal(await el('assembly-repair-compare').getAttribute('aria-pressed'), 'true');
+    await page.screenshot({ path: out('repair-before.png') });
+    await el('assembly-repair-compare').click();
+    await page.screenshot({ path: out('repair-after.png') });
+    await el('assembly-apply').click();
+    await expectStatus('修正結果を確定しました');
+    const result = JSON.parse(await save());
+    const changed = result.present.parts.filter(part => part.meshId &&
+      saved.present.parts.some(before => before.id === part.id && before.meshId && before.meshId !== part.meshId));
+    assert.ok(changed.length);
+    await el('undo').click();
+    assert.deepEqual(JSON.parse(await save()).present, saved.present);
+    await el('redo').click();
+    assert.deepEqual(JSON.parse(await save()).present, result.present);
+    await writeFile(out('repaired.rigproject'), JSON.stringify(result));
+    await load(out('repaired.rigproject'));
+    await el('layers').getByRole('button', { name: changed[0].name, exact: true }).click();
+    await el('assembly-diagnose').click();
+    await expectStatus('動きのチェックが終わりました');
+    await el('assembly-repair-selected').click();
+    await el('assembly-repair-selected').waitFor({ state: 'visible' });
+    await el('assembly-close').click();
+    repaired = { changed: changed.map(part => part.name), issueText, undoRedo: true, selectedRetry: true };
+  }
   const [download] = await Promise.all([page.waitForEvent('download'), el('export').click()]);
   await download.saveAs(out('accepted.rigpreview'));
   const { character } = await readRuntime(out('accepted.rigpreview'));
@@ -128,7 +164,7 @@ try {
     }
   }
   assert.ok(maxError <= 1e-8);
-  const summary = { chrome: chrome.version(), meshes: character.meshes.length, angles, decisions, comparedVertices, maxError, evidence: out('.') };
+  const summary = { chrome: chrome.version(), meshes: character.meshes.length, angles, decisions, repaired, comparedVertices, maxError, evidence: out('.') };
   await writeFile(out('browser-results.json'), JSON.stringify(summary, null, 2));
   console.log(JSON.stringify(summary));
 } finally {

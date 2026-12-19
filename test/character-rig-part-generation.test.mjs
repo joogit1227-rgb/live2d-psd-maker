@@ -124,6 +124,38 @@ test('hard-mask editing sends matching mask and keeps original pixels outside it
   assert.equal(request.input[1].annotations[0].reference_type, 'mask');
 });
 
+test('scoped completion retains the selected part and mask and starts only after approval', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'rig-scoped-completion-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const size = 512;
+  const asset = encodePngRgba(image(size, size));
+  const data = new Uint8ClampedArray(size * size * 4);
+  for (let i = 3; i < data.length; i += 4) data[i] = 255;
+  data.set([255, 255, 255, 255]);
+  const mask = encodePngRgba({ width: size, height: size, data });
+  const repairSource = { id: 'part-' + randomUUID(), sha256: digest(asset), maskSha256: digest(mask) };
+  const request = { ...body, image: asset.toString('base64'), mask: mask.toString('base64'), repairSource,
+    targets: [{ ...body.targets[0], method: 'repair' }] };
+  let calls = 0;
+  const jobs = createGenerationJobs(root, { client: { async generate(job, task) {
+    calls++;
+    assert.equal(task.method, 'repair');
+    assert.deepEqual(job.repairSource, repairSource);
+    return { images: [], usage: null, error: '模擬応答' };
+  } } });
+  await assert.rejects(jobs.quote({ ...request, repairSource: { ...repairSource, maskSha256: '0'.repeat(64) } }), /範囲/);
+  const quote = await jobs.quote(request);
+  assert.equal(calls, 0);
+  const active = await jobs.start(quote.id);
+  assert.deepEqual(active.repairSource, repairSource);
+  for (let i = 0; i < 100; i++) {
+    const result = await jobs.status(active.id);
+    if (['ready', 'failed'].includes(result.status)) break;
+    await delay(5);
+  }
+  assert.equal(calls, 1);
+});
+
 test('ledger reserves once, blocks budget overruns and holds unknown costs after cancelling', async t => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'rig-generation-'));
   t.after(() => rm(root, { recursive: true, force: true }));

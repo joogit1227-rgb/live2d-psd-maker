@@ -2,6 +2,8 @@ import { acceptAssembly, planAssembly, refineAssembly } from '../../phase-r2/ass
 import { placementKey } from '../../phase-r2/state.mjs';
 import { acceptDeformation, planDeformation } from '../../phase-r3/deformation.mjs';
 import { sourceAlphaBounds } from '../../phase-r3/evidence.mjs';
+import { applyRigRepair, diagnoseRig, planRigRepair } from '../../phase-r4/rigRepair.mjs';
+import { completionMask } from '../../phase-r4/completion.mjs';
 import { jointKey, moveRestJoints, restGeometry, transformPartBetween } from '../../phase4/rig.mjs';
 import { poseWorld } from '../../phase5/posePins.mjs';
 import { detectOriginalPose } from './rigPoseDetection.mjs';
@@ -44,6 +46,7 @@ function rasterize(asset, source, sampleMotion, measureBounds) {
 export function createEditorAssembly(api) {
   let plan, abort, compare = false, jointsMode = false, drag, jointDraft, partDraft, selected;
   let motion = false, motionRest, motionPose = 0;
+  let quality, originalResult = false;
   const active = () => Boolean(plan);
 
   function refreshPanel() {
@@ -53,12 +56,19 @@ export function createEditorAssembly(api) {
     el('joints').hidden = motion || !plan?.result.present.bones?.length;
     el('motion-preview').hidden = true;
     el('front').hidden = el('back').hidden = motion;
+    el('repair').hidden = !quality || !plan || Boolean(abort);
+    el('repair-selected').hidden = !quality || !plan || !selected || Boolean(abort);
+    el('repair-compare').hidden = !quality || !plan?.changes?.length;
+    el('repair-compare').setAttribute('aria-pressed', String(originalResult));
+    el('repair-compare').textContent = originalResult ? '修正後を表示する' : '修正前と比較する';
+    el('completion').hidden = !quality || Boolean(abort) || !plan?.rows.find(row => row.id === selected)?.completion || !api.openCompletion;
     el('joints').textContent = canAdjustJoints(plan) ? '関節を調整する' : '骨格を確認する';
     el('joints').setAttribute('aria-pressed', String(jointsMode));
     el('joint-help').hidden = !jointsMode || !canAdjustJoints(plan);
     el('apply').hidden = !plan || plan.base === plan.result;
     el('close').textContent = abort ? '中止' : '閉じる';
     if (!plan) return;
+    if (quality) { refreshQualityPanel(); return; }
     if (motion) { refreshMotionPanel(); return; }
     const target = plan.result.present.parts.find(part => part.id === selected);
     el('front').disabled = el('back').disabled = !target || target.locked;
@@ -80,6 +90,40 @@ export function createEditorAssembly(api) {
       li.append(button, document.createTextNode(' ' + labels[row.assignment] + '。' + reasons.join(' ')));
       return li;
     }));
+  }
+
+  function qualitySamples() {
+    const row = plan?.rows.find(item => item.id === selected);
+    return plan?.changes?.find(item => item.id === selected)?.diagnostics ?? row?.diagnostics ?? [];
+  }
+
+  function refreshQualityPanel() {
+    const open = plan.rows.filter(row => row.issues.length).length;
+    const count = plan.changes?.length ?? 0;
+    el('summary').textContent = `確認が必要な素材 ${open}枚。修正候補 ${count}枚。` +
+      (plan.joint?.reason ? ' ' + plan.joint.reason : '') +
+      (plan.exhausted ? ' 一度に確認できる範囲に達しました。残りは部分ごとにやり直せます。' : '');
+    el('list').replaceChildren(...plan.rows.map(row => {
+      const item = document.createElement('li'), button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = row.name;
+      button.setAttribute('aria-pressed', String(row.id === selected));
+      button.onclick = () => { selected = row.id; motionPose = 0; refreshPanel(); api.draw(); };
+      const changed = plan.changes?.some(change => change.id === row.id);
+      const messages = [...new Set(row.issues.map(problem => problem.message))];
+      item.append(button, document.createTextNode(' ' + (changed ? '修正候補があります。 ' : '') +
+        (messages.join(' ') || '正常です。')));
+      return item;
+    }));
+    const samples = qualitySamples();
+    const picker = el('motion-pose');
+    picker.replaceChildren(...samples.map((sample, i) => {
+      const option = new Option(sample.label + (sample.limited ? `（約${Math.round(sample.actual)}°）` : ''), i);
+      option.disabled = !sample.pose;
+      return option;
+    }));
+    picker.value = motionPose;
+    el('motion-preview').hidden = !samples.length;
   }
 
   function refreshMotionPanel() {
@@ -113,17 +157,20 @@ export function createEditorAssembly(api) {
     plan = drag = partDraft = jointDraft = undefined;
     selected = undefined;
     compare = jointsMode = motion = false;
+    quality = undefined;
+    originalResult = false;
     motionRest = undefined;
     motionPose = 0;
     refreshPanel();
   }
 
-  async function start(target, deform = false) {
+  async function start(target, deform = false, diagnose = false) {
     if (abort || plan || !api.begin()) return;
     await api.operation(async () => {
       const controller = new AbortController();
       abort = controller;
-      motion = deform;
+      motion = deform || diagnose;
+      if (diagnose) quality = {};
       const { signal } = controller, project = api.project();
       el('summary').textContent = motion ? '素材が曲がる場所と動きを確認しています。' : '原画と素材を照合しています。';
       el('list').replaceChildren();
@@ -139,6 +186,16 @@ export function createEditorAssembly(api) {
           if (raster) rasters.set(id, raster);
         }
         const prepare = motion ? planDeformation : planAssembly;
+        if (diagnose) {
+          quality.rasters = rasters;
+          const report = await diagnoseRig(project, { rasters, signal, onPart: nextFrame });
+          plan = { base: project, result: project, rows: report.rows };
+          quality.report = report;
+          selected = plan.rows.find(row => row.issues.length)?.id ?? plan.rows[0]?.id;
+          motionRest = report.rig?.geometry;
+          api.status('動きのチェックが終わりました。必要な箇所を確認してください。');
+          return;
+        }
         plan = await prepare(project, { rasters, detect: detectOriginalPose, signal,
           targetIds: target ? [target] : undefined, onPart: nextFrame });
         selected = plan.rows.find(row => motion ? row.mode === 'mesh' : row.assignment === 'unresolved')?.id ?? plan.rows[0]?.id;
@@ -151,16 +208,50 @@ export function createEditorAssembly(api) {
     });
   }
 
+  async function repair(onlySelected) {
+    if (!quality || !plan || abort || (onlySelected && !selected)) return;
+    await api.operation(async () => {
+      const controller = new AbortController();
+      abort = controller;
+      refreshPanel();
+      try {
+        const project = api.project(), { signal } = controller;
+        const report = onlySelected ? await diagnoseRig(project, { rasters: quality.rasters, targetIds: [selected], signal, onPart: nextFrame })
+          : quality.report;
+        plan = await planRigRepair(project, report, { signal, onPart: nextFrame, detect: detectOriginalPose });
+        originalResult = false;
+        motionPose = 0;
+        if (!onlySelected && plan.changes.length) selected = plan.changes[0].id;
+        api.status(plan.changes.length ? '修正候補を確かめてから確定してください。' : '安全に適用できる修正は見つかりませんでした。');
+      } finally {
+        abort = undefined;
+        refreshPanel();
+      }
+    });
+  }
+
   function frame() {
     if (!plan) return null;
     if (motion) {
-      const base = plan.result.present;
-      const pose = plan.rows.find(row => row.id === selected && row.mode === 'mesh')?.diagnostics?.[motionPose]?.pose;
+      const current = originalResult ? plan.base : plan.result;
+      const base = current.present;
+      const samples = quality ? qualitySamples() : plan.rows.find(row => row.id === selected && row.mode === 'mesh')?.diagnostics;
+      const pose = samples?.[motionPose]?.pose;
       const world = motionRest && pose && poseWorld({ ...base, trialPose: pose }, motionRest.graph);
       const parts = world ? base.parts.map(part => part.boneId == null ? part :
         transformPartBetween(part, motionRest.world.get(part.boneId), world.get(part.boneId))) : base.parts;
       const state = { ...base, parts, ...(base.original && { original: { ...base.original, visible: compare, layer: 'front', opacity: 0.55 } }) };
-      return { state, project: plan.result, selected, tool: { mode: 'pose-preview' }, meshDisplay: { hideTriangleOverlay: true },
+      if (quality && plan.joint?.point && !pose) {
+        const geometry = restGeometry(base), lines = rigLines(base.bones, geometry.world);
+        return { state, project: current, selected, tool: { mode: 'rig', operation: 'bones', lines, joints: [],
+          fitPoints: [originalResult ? plan.joint.old : plan.joint.point] } };
+      }
+      const row = quality && plan.rows.find(item => item.id === selected && item.issues.length);
+      const bone = row?.deformation?.chain?.b;
+      const joint = bone && (world ?? motionRest?.world)?.get(bone.id);
+      const bounds = row?.bounds;
+      const reviewPoint = joint ? [joint.x, joint.y] : bounds && [(bounds.left + bounds.right) / 2, (bounds.top + bounds.bottom) / 2];
+      return { state, project: current, selected, tool: { mode: 'pose-preview', reviewPoint }, meshDisplay: { hideTriangleOverlay: true },
         meshPose: world && { parts: base.parts, rest: motionRest.world, world } };
     }
     const base = jointDraft ?? plan.result.present;
@@ -181,6 +272,17 @@ export function createEditorAssembly(api) {
   el('retry').onclick = () => start(api.selected());
   el('motion').onclick = () => start(undefined, true);
   el('motion-retry').onclick = () => start(api.selected(), true);
+  el('diagnose').onclick = () => start(undefined, false, true);
+  el('repair').onclick = () => repair(false);
+  el('repair-selected').onclick = () => repair(true);
+  el('repair-compare').onclick = () => { originalResult = !originalResult; refreshPanel(); api.draw(); };
+  el('completion').onclick = async () => {
+    const row = plan?.rows.find(item => item.id === selected);
+    if (!row?.completion || !api.openCompletion) return;
+    const draft = completionMask(row, row.completion);
+    if (!draft.area) return;
+    if (await api.openCompletion(plan.base, row, draft)) { dismiss(); api.refresh(); }
+  };
   el('motion-pose').onchange = () => { motionPose = Number(el('motion-pose').value); api.draw(); };
   el('compare').onclick = () => { compare = !compare; refreshPanel(); api.draw(); };
   el('joints').onclick = () => { jointsMode = !jointsMode; refreshPanel(); api.draw(); };
@@ -199,13 +301,13 @@ export function createEditorAssembly(api) {
     dismiss();
     api.refresh();
   };
-  el('apply').onclick = () => {
-    if (!plan) return;
+  el('apply').onclick = async () => {
+    if (!plan || abort) return;
     try {
       const chosenPart = selected;
       api.cancelPointer();
-      const next = (motion ? acceptDeformation : acceptAssembly)(api.project(), plan);
-      const message = motion ? '動かす設定を確定しました。' : '組み立て結果を確定しました。';
+      const next = quality ? await applyRigRepair(api.project(), plan) : (motion ? acceptDeformation : acceptAssembly)(api.project(), plan);
+      const message = quality ? '修正結果を確定しました。' : motion ? '動かす設定を確定しました。' : '組み立て結果を確定しました。';
       dismiss();
       api.adopt(next);
       if (chosenPart) api.select(chosenPart);

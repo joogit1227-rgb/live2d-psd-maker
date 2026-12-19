@@ -9,6 +9,9 @@ import { acceptDeformation, planDeformation } from '../character-rig/phase-r3/de
 import { humanTemplate, restGeometry } from '../character-rig/phase4/rig.mjs';
 import { ikChains } from '../character-rig/phase5/ik.mjs';
 import { meshGrid } from '../character-rig/phase6/mesh.mjs';
+import { applyRigRepair, diagnoseRig, planRigRepair } from '../character-rig/phase-r4/rigRepair.mjs';
+import { improvement, meshMapping } from '../character-rig/phase-r4/motion.mjs';
+import { adoptCompletedPart, completionMask } from '../character-rig/phase-r4/completion.mjs';
 
 const decode = async bytes => decodePngRgba(Buffer.from(bytes));
 
@@ -117,4 +120,72 @@ test('automatic meshes preserve rest geometry and commit edited data in one hist
     onPart: () => controller.abort() }), { name: 'AbortError' });
   const manual = editProject(accepted, state => { delete state.parts[0].meshId; });
   assert.equal((await planDeformation(manual, options)).result, manual);
+});
+
+test('diagnosis protects confirmed work and rejects superseded correction results', async () => {
+  const { project, part, raster } = await armFixture();
+  const rasters = new Map([[part.assetId, raster]]);
+  const prepared = (await planDeformation(project, { rasters })).result;
+  const locked = editProject(prepared, state => { state.parts[0].locked = true; });
+  const report = await diagnoseRig(locked, { rasters });
+  assert.equal(report.rows[0].ownedMesh, false);
+  assert.ok(report.rows[0].diagnostics.length);
+  const proposal = await planRigRepair(locked, report);
+  assert.equal(await applyRigRepair(locked, proposal), locked);
+  assert.equal(proposal.trials, 0);
+  const current = editProject(locked, state => { state.parts[0].name = '編集後'; });
+  await assert.rejects(applyRigRepair(current, proposal), /変わりました/);
+  const ctrl = new AbortController();
+  ctrl.abort();
+  await assert.rejects(diagnoseRig(locked, { rasters, signal: ctrl.signal }), { name: 'AbortError' });
+});
+
+test('correction needs a genuine compression improvement and unambiguous reverse projection', () => {
+  const before = [{ requested: 30, actual: 30, compression: 0.9, extension: 1.1 },
+    { requested: 60, actual: 60, compression: 0.45, extension: 1.25 }];
+  assert.ok(improvement(before, [before[0], { ...before[1], compression: 0.55 }]) > 0.09);
+  assert.equal(improvement(before, [{ ...before[0], compression: 0.7 }, { ...before[1], compression: 0.6 }]), 0);
+  assert.equal(improvement(before, [before[0], { ...before[1], compression: 0.6, unsafe: true }]), 0);
+  const grid = meshGrid(80, 40, 2, 2);
+  const coordinates = Float64Array.from(grid.vertices.flatMap(v => [100 - v.y, 20 + v.x]));
+  const map = meshMapping(grid, coordinates);
+  assert.deepEqual(map.forward([20, 10]), [90, 40]);
+  assert.deepEqual(map.inverse([90, 40]), [20, 10]);
+  assert.equal(map.inverse([200, 200]), null);
+  const folded = Float64Array.from(grid.vertices.flatMap(v => [Math.abs(v.x - 40), v.y]));
+  assert.equal(meshMapping(grid, folded).inverse([20, 10]), null);
+});
+
+test('a whole arm labelled as a hand is diagnosed and the native completion mask protects painted pixels', async () => {
+  const { project, part, raster } = await armFixture();
+  const named = editProject(project, state => { state.parts[0].name = '左手'; });
+  const report = await diagnoseRig(named, { rasters: new Map([[part.assetId, raster]]) });
+  const [row] = report.rows;
+  assert.ok(row.issues.some(problem => problem.code === 'part-range'));
+  assert.equal((await planRigRepair(named, report)).result, named);
+  const mask = completionMask({ asset: { width: 12, height: 10 }, part,
+    visible: point => point[0] < part.x + 6 }, { x: 6, y: 1, radius: 3 });
+  assert.ok(mask.area > 0);
+  for (let i = 0; i < mask.values.length; i++) if (mask.values[i]) assert.ok(i % mask.width >= 6);
+});
+
+test('an adopted completion retains the original image, mesh layout, and reversible history', async () => {
+  const { project, part, raster } = await armFixture();
+  const prepared = (await planDeformation(project, { rasters: new Map([[part.assetId, raster]]) })).result;
+  const base = editProject(prepared, state => { state.original = { assetId: part.assetId, visible: false, opacity: 1, layer: 'back' }; });
+  const original = base.assets[part.assetId];
+  const data = new Uint8ClampedArray(raster.data);
+  data.set([50, 90, 120, 255]);
+  const repaired = await readImage(new File([encodePngRgba({ ...raster, data })], '補完.png'), decode);
+  const source = { kind: 'gemini', part: 'limb-1', parentPartId: part.id, sha256: repaired.sha256, inputSha256: original.sha256 };
+  const result = adoptCompletedPart(base, { base, id: part.id, asset: original }, repaired, source);
+  const [archive, active] = result.present.parts;
+  assert.equal(archive.visible, false);
+  assert.equal(archive.assetId, original.id);
+  assert.equal(result.assets[original.id].data, original.data);
+  assert.equal(active.id, part.id);
+  assert.deepEqual(result.meshRecords[active.meshId].vertices, base.meshRecords[base.present.parts[0].meshId].vertices);
+  assert.deepEqual(undo(result).present, base.present);
+  assert.deepEqual((await parseProject(serializeProject(result), decode)).present, result.present);
+  assert.throws(() => adoptCompletedPart(result, { base, id: part.id, asset: original }, repaired, source), /変わりました/);
 });

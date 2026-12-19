@@ -29,7 +29,7 @@ export function proposeIk(project, geometry, chain) {
   return { direction, bend, limit };
 }
 
-export function probePoses(state, geometry, chains, chain, direction) {
+export function probePoses(state, geometry, chains, chain, direction, angles = [30, 60, 90]) {
   state = { ...state, trialPose: state.trialPose ?? [] };
   const before = poseWorld(state, geometry.graph);
   const { joint } = chainPoints(chain, before);
@@ -44,7 +44,7 @@ export function probePoses(state, geometry, chains, chain, direction) {
       samples.push({ label, actual, requested, limited, world: result.world, pose: result.trialPose });
     } catch (error) { samples.push({ label, requested, reason: error.message }); }
   }
-  for (const requested of [30, 60, 90]) {
+  for (const requested of angles) {
     const bearing = upper.angle + direction * requested * radians;
     const target = [joint[0] + Math.cos(bearing) * chain.b.length, joint[1] + Math.sin(bearing) * chain.b.length];
     probe(`${requested}°曲げる`, () => resolvePose(state, geometry, chains, before, { chain, target }), requested);

@@ -8,7 +8,7 @@ import { deformationEvidence, partInputSignature, signature } from './evidence.m
 import { automaticVertexBudget, meshOptions } from './meshPlan.mjs';
 import { probePoses, proposeIk } from './poses.mjs';
 
-const meshSignature = ({ vertices, columns, rows, focus }) => signature([columns, rows, focus, vertices.map(vertex => vertex.weights)]);
+export const meshSignature = ({ vertices, columns, rows, focus }) => signature([columns, rows, focus, vertices.map(vertex => vertex.weights)]);
 
 export async function planDeformation(base, { rasters = new Map(), signal, targetIds, onPart } = {}) {
   signal?.throwIfAborted();

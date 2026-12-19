@@ -34,6 +34,10 @@
         <button id="assembly-compare" type="button" aria-pressed="false">原画と比較する</button>
         <button id="assembly-joints" type="button" aria-pressed="false">関節を調整する</button>
         <label id="assembly-motion-preview" hidden>曲がり方を確認する <select id="assembly-motion-pose"></select></label>
+        <button id="assembly-repair" type="button" hidden>問題を自動で修正する</button>
+        <button id="assembly-repair-selected" type="button" hidden>この部分だけやり直す</button>
+        <button id="assembly-repair-compare" type="button" aria-pressed="false" hidden>修正前と比較する</button>
+        <button id="assembly-completion" type="button" hidden>素材の不足部分を補う</button>
         <button id="assembly-apply" type="button">結果を確定する</button>
         <button id="assembly-close" type="button">閉じる</button>
       </div>
@@ -76,6 +80,7 @@
         <button id="assembly-retry" type="button" disabled>選んだ部位だけやり直す</button>
         <button id="assembly-motion" type="button">動かす設定を自動作成する</button>
         <button id="assembly-motion-retry" type="button" disabled>選んだ素材の動きだけやり直す</button>
+        <button id="assembly-diagnose" type="button">動きをチェックする</button>
       </div>
       <div id="layers"></div>
       <section id="bone-tools-left" hidden>
@@ -507,6 +512,7 @@
       </div>
       <div id="part-materials-options-step" hidden>
         <h3 id="part-materials-choose-title">作りたい部位を選んでください</h3>
+        <div id="part-materials-scoped-repair" hidden></div>
         <p id="part-materials-source-part-help" hidden>前回作った画像の部位だけを生成します。<br>
           <button id="part-materials-change-source" type="button">別の原画を開く</button>
         </p>

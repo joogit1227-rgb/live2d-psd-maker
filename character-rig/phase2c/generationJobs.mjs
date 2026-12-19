@@ -24,7 +24,7 @@ function inputPng(data, message) {
 
 function normalizeRequest(payload) {
   const { image, inputSha256, mask, reference, resolution, aspectRatio, targets, placement, projectId,
-    stage = 'legacy', split, rememberPrompt = false } = payload ?? {};
+    stage = 'legacy', split, repairSource, rememberPrompt = false } = payload ?? {};
   if (!resolutions.includes(resolution) || !aspectRatios.includes(aspectRatio) ||
       typeof inputSha256 !== 'string' || !sha.test(inputSha256) ||
       typeof projectId !== 'string' || !/^project-[0-9a-f-]{36}$/.test(projectId) ||
@@ -32,7 +32,7 @@ function normalizeRequest(payload) {
       typeof rememberPrompt !== 'boolean' || !Array.isArray(targets) || targets.length > maximumTasks ||
       !placement || ![placement.left, placement.top, placement.width, placement.height].every(Number.isFinite) ||
       placement.width <= 0 || placement.height <= 0) throw problem('原画、部位と生成条件を確認してください。');
-  const { width: imageWidth, height: imageHeight } = inputPng(image, '原画をPNGとして処理できませんでした。寸法と容量を確認してください。');
+  const { width: imageWidth, height: imageHeight, sha256: imageHash } = inputPng(image, '原画をPNGとして処理できませんでした。寸法と容量を確認してください。');
   if (reference !== undefined) inputPng(reference, '参照画像には対応するPNGを選んでください。');
   const [w, h] = aspectRatio.split(':').map(Number);
   if (Math.abs(imageWidth / imageHeight / (w / h) - 1) > 0.012) throw problem('原画と縦横比が一致しません。');
@@ -60,7 +60,7 @@ function normalizeRequest(payload) {
   });
   if (new Set(tasks.map(task => task.slot)).size !== tasks.length) throw problem('部位の指定が重複しています。');
   if (tasks.some(task => task.method === 'repair')) {
-    const { width, height, data } = inputPng(mask, '補完範囲には白黒のPNGを選んでください。');
+    const { width, height, data, sha256: maskHash } = inputPng(mask, '補完範囲には白黒のPNGを選んでください。');
     if (width !== imageWidth || height !== imageHeight || width < 512 || height < 512 ||
         width * height > 2048 * 2048) throw problem('補完用マスクの寸法を確認してください。');
     let editable = false;
@@ -72,9 +72,17 @@ function normalizeRequest(payload) {
       editable ||= pixel === 255;
     }
     if (!editable) throw problem('マスクの白い範囲を指定してください。');
+    if (repairSource !== undefined && (stage !== 'legacy' || tasks.length !== 1 || reference ||
+      typeof repairSource?.id !== 'string' || !/^part-[0-9a-f-]{36}$/.test(repairSource.id) ||
+      repairSource.sha256 !== imageHash || repairSource.maskSha256 !== maskHash)) {
+      throw problem('補う素材と範囲を再確認してください。');
+    }
+  } else if (repairSource !== undefined) {
+    throw problem('補う素材には範囲を指定してください。');
   }
   return { image, mask, reference, imageWidth, imageHeight, inputSha256, resolution, aspectRatio, placement,
-    tasks, projectId, stage, rememberPrompt, split: stage === 'split' ? { id: split.id, signature: split.signature } : undefined };
+    tasks, projectId, stage, rememberPrompt, split: stage === 'split' ? { id: split.id, signature: split.signature } : undefined,
+    repairSource: repairSource && { id: repairSource.id, sha256: repairSource.sha256, maskSha256: repairSource.maskSha256 } };
 }
 
 function measureTask(task, resolution) {
@@ -194,11 +202,11 @@ export function createGenerationJobs(root, { client, getClient = () => client, t
   }
 
   function publicJob(record) {
-    const { id, model, status, inputSha256, placement, tasks, error, resolution, created, projectId, stage, split, completionSource, referenceSha256 } = record;
+    const { id, model, status, inputSha256, placement, tasks, error, resolution, created, projectId, stage, split, completionSource, referenceSha256, repairSource } = record;
     const unknown = tasks.some(task => !['queued', 'skipped'].includes(task.state) && task.micros === null);
     const spent = asDollars(tasks.reduce((total, task) => total + (task.micros ?? 0), 0));
     return { id, model, status: ['queued', 'running'].includes(status) && active?.id !== id ? 'interrupted' : status,
-      inputSha256, placement, error, resolution, created, spent, unknown, tasks, projectId, stage: stage ?? 'legacy', split, completionSource, referenceSha256 };
+      inputSha256, placement, error, resolution, created, spent, unknown, tasks, projectId, stage: stage ?? 'legacy', split, completionSource, referenceSha256, repairSource };
   }
 
   async function totals() {
@@ -372,7 +380,7 @@ export function createGenerationJobs(root, { client, getClient = () => client, t
         const record = { id, model: modelId, revision: apiRevision, rateDate, status: 'queued',
           created: now().toISOString(), day: day(now()), inputSha256: payload.inputSha256, placement: payload.placement,
           resolution: payload.resolution, aspectRatio: payload.aspectRatio, projectId: payload.projectId,
-          stage: payload.stage, split: payload.split, completionSource: payload.completionSource,
+          stage: payload.stage, split: payload.split, completionSource: payload.completionSource, repairSource: payload.repairSource,
           referenceSha256: payload.reference ? hashText(Buffer.from(payload.reference, 'base64')) : undefined,
           tasks: payload.tasks.map(({ prompt, sourceImage, imageWidth, imageHeight, ...task }, i) => ({ ...task,
             promptHash: prompt && hashText(prompt), prompt: payload.rememberPrompt ? prompt : undefined,

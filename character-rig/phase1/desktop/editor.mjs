@@ -1,6 +1,7 @@
 import { createEditorAssembly } from './editorAssembly.mjs';
 import { detectOriginalPose } from './rigPoseDetection.mjs';
 import { registerImportedParts } from '../../phase-r2/state.mjs';
+import { adoptCompletedPart } from '../../phase-r4/completion.mjs';
 import { createEditorCanvas } from './editorCanvas.mjs';
 import { createPartMaterialDialog } from './editorPartGeneration.mjs';
 import { preparePartCandidates } from '../../phase2b/partCandidates.mjs';
@@ -11,7 +12,7 @@ import { createEditorGuide } from './editorGuide.mjs';
 import { changedWork } from './guideState.mjs';
 import { fitDetectedHuman } from '../../phase4/fitHumanTemplate.mjs';
 import {
-  changePivot, editProject, exportRuntime, makePart, newProject, parseProject, readImage,
+  base64ToBytes, changePivot, editProject, exportRuntime, makePart, newProject, parseProject, readImage,
   redo, runtimeCharacter, serializeProject, undo, validPlacement, verifyProjectStructure, writeProject,
 } from '../../phase2a/project.mjs';
 
@@ -35,7 +36,7 @@ const selectedGroup = () => project.present.groups.find(group => group.id === se
 const canSplit = part => Boolean(project.present.original && part);
 const busyButtons = ['new', 'open', 'save', 'export', 'import-original', 'import-parts', 'group',
   'ai-part-materials-preview', 'select-recent-parts', 'import-layered-materials', 'open-saved-parts-folder', 'ai-split-part',
-  'assembly-start', 'assembly-retry', 'assembly-motion', 'assembly-motion-retry'];
+  'assembly-start', 'assembly-retry', 'assembly-motion', 'assembly-motion-retry', 'assembly-diagnose'];
 
 async function automaticallyPlaceBones(asset) {
   status('原画の関節を検出しています。');
@@ -153,6 +154,7 @@ function lockActions() {
   el('assembly-retry').disabled ||= !selectedPart()?.visible;
   el('assembly-motion').disabled ||= !project.present.bones?.length || !project.present.parts.some(part => part.visible);
   el('assembly-motion-retry').disabled ||= !project.present.bones?.length || !selectedPart()?.visible;
+  el('assembly-diagnose').disabled ||= !project.present.parts.some(part => part.visible && part.opacity > 0);
   for (const button of document.querySelectorAll('[data-mode], [data-rig-mode]')) button.disabled = reviewing;
   el('ai-split-part').hidden = !canSplit(selectedPart());
   el('undo').disabled = busy || editing || project.past.length === 0;
@@ -497,6 +499,15 @@ async function init() {
     project: () => project, selected: () => selectedPart()?.id, status, draw, refresh, adopt, operation,
     select, shiftPartOrder,
     source: id => canvas.sourceImage(id), cancelPointer: () => canvas.cancelTool(),
+    async openCompletion(base, row, draft) {
+      try {
+        if (project !== base || !project.present.original || row.part.locked || row.part.cutout || !row.ownedMesh) {
+          throw new Error('この素材は現在の状態では自動補完できません。');
+        }
+        return await materialDialog.openRepair({ base, id: row.id, name: row.name,
+          partId: row.asset.source?.part ?? row.tag.part, asset: row.asset }, draft);
+      } catch (error) { status(error.message); return false; }
+    },
     begin() {
       if (busy || tools.pending() || rig.pending() || rig.fittingTemplate()) return false;
       document.querySelector('[data-mode="place"]').click();
@@ -572,6 +583,22 @@ async function init() {
     importOriginal,
     splitSource,
     adoptedSources,
+    isRepairCurrent(scope) { return project === scope.base && Boolean(project.present.original); },
+    async adoptRepair(scope, candidate) {
+      let changed = false;
+      await operation(async () => {
+        if (project !== scope.base) throw new Error('素材が変わりました。');
+        const file = new File([base64ToBytes(candidate.data)], scope.name + ' 補完.png', { type: 'image/png' });
+        const asset = await readImage(file);
+        const next = adoptCompletedPart(project, scope, asset, candidate.source);
+        await canvas.prepare([asset]);
+        if (project !== scope.base) throw new Error('素材が変わりました。');
+        adopt(next);
+        changed = true;
+        status('補完した素材を採用しました。補完前の絵も残っています。');
+      });
+      return changed;
+    },
     previewParts: previewGeneratedParts,
     openPlacement() {
       document.querySelector('[data-mode="place"]').click();

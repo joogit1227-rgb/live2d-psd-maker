@@ -95,6 +95,10 @@ export async function createEditorCanvas(viewport, callbacks) {
           .stroke({ color: 0x146883, width: 1.5 / zoom });
       }
     }
+    if (tool?.reviewPoint) {
+      outline.circle(...tool.reviewPoint, 9 / zoom).stroke({ color: 0x253944, width: 4 / zoom });
+      outline.circle(...tool.reviewPoint, 9 / zoom).stroke({ color: 0xffcf61, width: 2 / zoom });
+    }
     if (tool?.brush?.length) {
       outline.poly(tool.brush.flat(), true).stroke({ color: 0x007fa8, width: 2 / zoom });
     }
